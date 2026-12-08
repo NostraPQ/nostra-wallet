@@ -1,0 +1,183 @@
+// Holds the wallet's secret while it's unlocked. The page only gets addresses, signatures and locked files.
+// Locking the wallet zeroes the key bytes, then ends this worker. Strings (like the 24 words when shown) can't be
+// zeroed in JavaScript, so the words are only made when asked for and never kept here.
+import { importBackup } from '/chain/backup.js';
+import { fromHex, toHex } from '/chain/bytes.js';
+import { addressOf, carried, checkHash, checkLattice, decodePayment, keysAddress, signPayment } from '/chain/payment.js';
+import { expiryFrom, NETWORKS } from '/chain/rules.js';
+import { addressFor, entropyToPhrase, keysFor, newEntropy, normalisePhrase, phraseToEntropy, wipeKeys } from '../../core/phrase.js';
+import { KDF, lockVault, openVault, passwordProblem } from '../../core/vault.js';
+import { prepareKeyChange } from '../../core/keychange.js';
+import { prepareRecovery } from '../../core/recovery.js';
+
+let secret = null; // { kind, entropy?, generation?, keys? }
+let keys = null; // the keys of the account in use (account I uses the current key generation)
+let main = ''; // the wallet's address: account I, which the wallet file is bound to
+let address = ''; // the address of the account in use
+let account = 0;
+let pending = null; // 32 random bytes waiting for a password, while a new wallet is being made
+let ready = null; // the keys and address for `pending`, made in the background while the words are written down
+
+const keysOf = index => (secret.kind === 'phrase' ? keysFor(secret.entropy, index === 0 ? secret.generation : 0, index) : secret.keys);
+const use = (s, made = null) => {
+  wipe();
+  secret = s; account = 0;
+  keys = made ?? keysOf(0);
+  main = address = s.address ?? (s.kind === 'phrase' ? addressFor(s.entropy) : keysAddress(s.keys));
+};
+// Drops a new wallet's words that were never finished: the random bytes and any keys made from them are zeroed.
+function forget() {
+  if (ready) wipeKeys(ready.keys);
+  pending?.fill(0);
+  pending = null; ready = null;
+}
+const MAX_WRONG_CHECKS = 5; let wrongChecks = 0; // backup checks that had a wrong word, since the last unlock
+function wipe() {
+  wrongChecks = 0;
+  if (keys && keys !== secret?.keys) wipeKeys(keys);
+  if (secret?.entropy) secret.entropy.fill(0);
+  if (secret?.keys) wipeKeys(secret.keys);
+  secret = null; keys = null; account = 0;
+}
+function switchTo(index) {
+  if (!secret) throw new Error('Unlock the wallet first.');
+  if (index !== 0 && secret.kind !== 'phrase') throw new Error('Extra accounts need a wallet made from 24 words.');
+  const next = keysOf(index);
+  if (keys && keys !== secret.keys) wipeKeys(keys);
+  keys = next; account = index; address = keysAddress(next);
+}
+const summary = () => ({ address, main, account, kind: secret.kind, generation: Number.isInteger(secret.generation) ? secret.generation : 0 }); // a number only: a crafted file can't put text on the page through it
+const sealed = password => lockVault({ address: main, secret: secret.kind === 'phrase' ? { kind: 'phrase', entropy: secret.entropy, generation: secret.generation } : { kind: 'keys', keys: secret.keys }, password });
+
+// Both signatures of a decoded payment, checked here. Forms 1 and 4 carry their keys, and the address is their
+// fingerprint. The short forms leave the keys out, so `given` are the keys the chain keeps for the sender
+// ({ lattice, hash }, as hex or bytes). `keysFrom` says how far the keys are tied to the sender's address:
+//   'payment'  the payment carries them, and the address is their fingerprint
+//   'address'  the node gave them, and they are the address's own first keys (their fingerprint is the address)
+//   'node'     the node gave them and they don't match the address: only right after a key change
+//   'none'     no keys, so nothing could be checked
+function sigView(payment, network, given = null) {
+  let keys = carried(payment), keysFrom = 'payment';
+  if (!keys) {
+    try {
+      keys = given?.lattice && given?.hash ? { lattice: typeof given.lattice === 'string' ? fromHex(given.lattice) : given.lattice, hash: typeof given.hash === 'string' ? fromHex(given.hash) : given.hash } : null;
+    } catch { keys = null; }
+    keysFrom = !keys ? 'none' : addressOf(keys.lattice, keys.hash) === payment.from ? 'address' : 'node';
+  }
+  const check = f => (keys ? f(payment, network, keys) : false);
+  return {
+    id: payment.id, kind: payment.kind, form: payment.version, from: payment.from, to: payment.to, amount: String(payment.amount), fee: String(payment.fee), nonce: String(payment.nonce), expires: payment.expires, keysFrom,
+    lattice: { name: 'ML-DSA-65', key: keys ? toHex(keys.lattice) : '', signature: toHex(payment.latticeSignature), valid: check(checkLattice) },
+    hash: { name: 'SLH-DSA-SHA2-128s', key: keys ? toHex(keys.hash) : '', signature: toHex(payment.hashSignature), valid: check(checkHash) },
+  };
+}
+// The last block a payment may go into: about a day after `height`, as the CLI wallet and the faucet do.
+const expiresAfter = (network, height) => {
+  const h = Number(height);
+  if (!Number.isSafeInteger(h) || h <= 0) return 0;
+  return expiryFrom(Object.values(NETWORKS).find(n => n.name === network?.name) ?? { blockSeconds: 60 }, h);
+};
+
+const jobs = {
+  ready() { return true; },
+  // The words come first and at once; the slow key work runs afterwards with prepare().
+  newPhrase() { forget(); pending = newEntropy(); return { words: entropyToPhrase(pending).split(' ') }; },
+  prepare() { if (pending && !ready) ready = { keys: keysFor(pending, 0, 0), address: addressFor(pending) }; return Boolean(ready); },
+  forget() { forget(); return true; },
+  async create({ password }) {
+    if (!pending) throw new Error('Start again: the new backup words were lost.');
+    const problem = passwordProblem(password);
+    if (problem) throw new Error(problem);
+    use({ kind: 'phrase', entropy: pending, generation: 0, ...(ready ? { address: ready.address } : {}) }, ready?.keys);
+    pending = null; ready = null; // now owned by `secret`, wiped on lock
+    return { ...summary(), vault: await sealed(password) };
+  },
+  async restore({ phrase, password, generation = 0 }) {
+    const problem = passwordProblem(password);
+    if (problem) throw new Error(problem);
+    use({ kind: 'phrase', entropy: phraseToEntropy(phrase), generation: Number(generation) || 0 });
+    return { ...summary(), vault: await sealed(password) };
+  },
+  // An older wallet file (version 1, from the first web wallet or `node wallet.js new`). It has keys but no words.
+  async importOld({ backup, password, newPassword }) {
+    const read = await importBackup(JSON.stringify(backup), password);
+    use({ kind: 'keys', keys: read });
+    return { ...summary(), vault: await sealed(newPassword || password) };
+  },
+  async open({ vault, password, account: index = 0, reseal = false }) {
+    const s = await openVault(vault, password);
+    use({ ...s, address: vault.address });
+    if (s.kind === 'keys' && keysAddress(s.keys) !== vault.address) { wipe(); throw new Error('This wallet file’s keys don’t match its address.'); }
+    if (index) { try { switchTo(index); } catch { /* falls back to account I */ } }
+    // A file brought in from outside may have been made with lighter lock settings (fewer scrypt rounds), which
+    // makes its password cheaper to guess. It is locked again the current way before it is kept. If its password is
+    // too short for today's rule, the file stays as it came. (design/wallet-security-review.md, finding 6)
+    if (reseal && (vault.kdf.N < KDF.N || vault.kdf.r < KDF.r || vault.kdf.p < KDF.p)) {
+      try { return { ...summary(), vault: await sealed(password) }; } catch { /* kept as it came */ }
+    }
+    return summary();
+  },
+  // Accounts II, III…: same words, their own keys. Only addresses leave the worker.
+  useAccount({ index }) { switchTo(Number(index)); return summary(); },
+  addAccount({ index }) {
+    if (!secret) throw new Error('Unlock the wallet first.');
+    if (secret.kind !== 'phrase') throw new Error('Extra accounts need a wallet made from 24 words.');
+    const k = keysFor(secret.entropy, 0, Number(index));
+    try { return { index: Number(index), address: keysAddress(k) }; } finally { wipeKeys(k); }
+  },
+  // The backup check: three words typed from paper, compared here. The words themselves never leave the worker.
+  checkWords({ picks }) {
+    if (!secret) throw new Error('Unlock the wallet first.');
+    if (secret.kind !== 'phrase') throw new Error('This wallet has no 24 words to check.');
+    // Exactly three places a time, and a few wrong tries per unlock: enough for someone reading from paper, useless
+    // for guessing the words one by one without the password. (design/wallet-security-review.md, finding 3)
+    const asked = Object.entries(picks ?? {}).map(([i, w]) => [Number(i), w]);
+    if (asked.length !== 3 || new Set(asked.map(([i]) => i)).size !== 3 || asked.some(([i]) => !Number.isInteger(i) || i < 0 || i > 23)) throw new Error('The check takes three words.');
+    if (wrongChecks >= MAX_WRONG_CHECKS) throw new Error('Too many wrong tries. Log out, unlock again, then check your backup.');
+    const words = entropyToPhrase(secret.entropy).split(' ');
+    const wrong = asked.filter(([i, w]) => normalisePhrase(w)[0] !== words[i]).map(([i]) => i);
+    if (wrong.length) wrongChecks++;
+    return { wrong };
+  },
+  recovery({ backup, days, network, nonce }) {
+    if (!keys) throw new Error('Unlock the wallet first.');
+    return prepareRecovery({ keys, address, backup, days, network, nonce });
+  },
+  wipe() { wipe(); forget(); return { wiped: true }; },
+  async checkPassword({ vault, password }) { const s = await openVault(vault, password); s.entropy?.fill(0); wipeKeys(s.keys); return { ok: true }; },
+  async phrase({ vault, password }) {
+    const s = await openVault(vault, password);
+    if (s.kind !== 'phrase') { wipeKeys(s.keys); throw new Error('This wallet came from an older file, so it has no 24 words. Make a new wallet and move the coins to keep a word backup.'); }
+    try { return { words: entropyToPhrase(s.entropy).split(' ') }; } finally { s.entropy.fill(0); }
+  },
+  async changePassword({ vault, password, newPassword }) {
+    const s = await openVault(vault, password); s.entropy?.fill(0); wipeKeys(s.keys);
+    return { vault: await sealed(newPassword) };
+  },
+  // `payment.from` set: the short form, for an account whose keys the chain keeps (core/node.js signingFields).
+  // `height` is the node's newest block: the payment expires about a day after it.
+  sign({ payment, network, height = 0 }) {
+    if (!keys) throw new Error('Unlock the wallet first.');
+    if (payment.from !== undefined && payment.from !== address) throw new Error('This payment names another account as the sender. Nothing was signed.');
+    const p = { to: payment.to, amount: BigInt(payment.amount), fee: BigInt(payment.fee), nonce: BigInt(payment.nonce), ...(payment.from !== undefined && { from: payment.from }), expires: expiresAfter(network, height) };
+    const hex = toHex(signPayment(keys, p, network));
+    return { hex, view: sigView(decodePayment(fromHex(hex), network), network, { lattice: keys.lattice.publicKey, hash: keys.hash.publicKey }) };
+  },
+  // Checks both signatures of any payment, on this device. `keys` are the sender's keys the node keeps, for the
+  // short forms that leave them out.
+  verify({ hex, network, keys: given = null }) { return sigView(decodePayment(fromHex(hex), network), network, given); },
+  keyChange({ network, nonce }) {
+    if (!secret) throw new Error('Unlock the wallet first.');
+    if (secret.kind !== 'phrase') throw new Error('Key changes need a wallet made from 24 words.');
+    if (account !== 0) throw new Error('Key changes work for Account I for now. Switch to it first.');
+    return prepareKeyChange({ entropy: secret.entropy, generation: secret.generation, address, network, nonce: BigInt(nonce) });
+  },
+  publicKeys() {
+    if (!keys) throw new Error('Unlock the wallet first.');
+    return { lattice: toHex(keys.lattice.publicKey), hash: toHex(keys.hash.publicKey), generation: secret.generation ?? 0 };
+  },
+};
+
+onmessage = async ({ data: { id, job, args } }) => {
+  try { postMessage({ id, answer: await jobs[job](args ?? {}) }); } catch (error) { postMessage({ id, error: error.message }); }
+};
