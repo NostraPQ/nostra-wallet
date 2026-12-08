@@ -1,0 +1,11 @@
+{
+  "about": "The Node.js runtime each desktop download carries, so nobody has to install Node.js. Official builds from nodejs.org, pinned by version and SHA-256. To move to a newer one: change the version, copy the new sums from https://nodejs.org/dist/v<version>/SHASUMS256.txt, run get-runtime.mjs, then pack.sh.",
+  "version": "22.21.1",
+  "from": "https://nodejs.org/dist/v22.21.1/",
+  "files": [
+    { "name": "node-v22.21.1-darwin-arm64.tar.gz", "sha256": "c170d6554fba83d41d25a76cdbad85487c077e51fa73519e41ac885aa429d8af", "takes": "node-v22.21.1-darwin-arm64/bin/node", "as": "mac/node-arm64" },
+    { "name": "node-v22.21.1-darwin-x64.tar.gz", "sha256": "8e3dc89614debe66c2a6ad2313a1adb06eb37db6cd6c40d7de6f7d987f7d1afd", "takes": "node-v22.21.1-darwin-x64/bin/node", "as": "mac/node-x64" },
+    { "name": "win-x64/node.exe", "sha256": "471961cb355311c9a9dd8ba417eca8269ead32a2231653084112554cda52e8b3", "as": "windows/node.exe" }
+  ],
+  "licence": { "name": "node-v22.21.1-darwin-arm64.tar.gz", "takes": "node-v22.21.1-darwin-arm64/LICENSE", "as": "LICENSE-nodejs.txt" }
+}

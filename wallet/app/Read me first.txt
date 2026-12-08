@@ -1,0 +1,40 @@
+NOSTRA WALLET
+
+A wallet for the Nostra testnet. Testnet N has no value.
+
+1. Open the wallet. Nothing else has to be installed:
+   Mac:      double-click Nostra Wallet.app (see "First open" below for the one-time question).
+   Windows:  double-click "Nostra Wallet.bat"
+             (for a desktop icon, double-click "Add a desktop shortcut.bat" once)
+   Linux:    install Node.js 22 or newer (free at https://nodejs.org), then run ./start-on-linux.sh
+2. The wallet opens in its own window, connected to the Nostra testnet through nostra.sh.
+   The top of the window shows "Testnet" and the newest block.
+3. Make a new wallet and write down the 24 words on paper. They are the only way back in.
+
+Your keys stay on this computer, in a file locked with your password. Nobody at Nostra can see them
+or bring them back. Never give your password, your 24 words or your wallet file to a person or a program.
+
+To close the wallet, close its window. The program behind it stops by itself a few seconds later.
+Opening it again while it is running just shows its window.
+
+FIRST OPEN: THE APP ISN'T SIGNED YET
+
+This is a testnet build, so your computer doesn't know who made it and asks before it opens.
+
+   Mac:      right-click (or Control-click) Nostra Wallet.app and choose Open, then Open again.
+             Double-clicking the first time only shows a warning with no Open button.
+             On newer macOS: System Settings, Privacy & Security, scroll down, "Open Anyway".
+   Windows:  if a blue "Windows protected your PC" box appears, click "More info",
+             then "Run anyway".
+
+You only do this once. Check the download against SHA256SUMS.txt first if you want to be sure
+it's the real file.
+
+Questions: help@nostra.sh
+
+OPTIONS (in a terminal)
+
+   node wallet/app/start.mjs --node http://127.0.0.1:4310   use another node, like one on this computer
+   node wallet/app/start.mjs --port 4198                    where the wallet runs on this computer
+   node wallet/app/start.mjs --data <folder>                where the wallet files are kept
+   node wallet/app/start.mjs --no-open                      don't open a window

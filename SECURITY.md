@@ -1,0 +1,40 @@
+# Security
+
+Nostra is testnet software. Testnet N are worth nothing, and the code has had no outside review yet.
+
+## Reporting a problem
+
+If you find a way to read a key, a password or the 24 words, to make the wallet sign something its owner didn't
+ask for, to make it show a payment that isn't real, or to reach the desktop app from another program or website,
+please tell us privately first with GitHub's "Report a vulnerability" button (the Security tab of this
+repository), rather than in a public issue.
+Say what you found and, if you can, how to reproduce it. We will reply, fix it, and credit you if you wish.
+
+Bugs that don't put anyone's keys or coins at risk can go in a normal issue.
+
+## What is protected, and what isn't yet
+
+Protected today:
+
+- The wallet file is locked with the password: scrypt, then AES-256-GCM. A file made with lighter settings is
+  locked again with the current ones the next time it is opened.
+- While the wallet is unlocked, the keys live in a separate worker, away from the page. Locking ends the worker.
+  Copies of secrets are wiped after use where JavaScript allows it.
+- Every payment is signed with ML-DSA-65 and SLH-DSA-SHA2-128s, and the wallet checks both signatures on every
+  payment it shows. The signatures cover the network name and its genesis id.
+- The website loads every script through an import map with integrity values, sets a strict content security
+  policy with no inline scripts, and never sends the wallet file, the password or the 24 words anywhere.
+- The desktop app answers only on `127.0.0.1`, only to its own names, and its local routes need a token that only
+  its own window gets. Removing a wallet moves its file aside instead of deleting it.
+
+Not protected yet:
+
+- **No outside review.**
+- **JavaScript can't promise that a secret is gone from memory.** The wallet wipes what it can and keeps keys in a
+  worker, but a computer that is already taken over can read them.
+- **The website wallet trusts the server that serves it.** Integrity values stop a changed script from loading, but
+  the page that carries those values comes from the same server. The desktop app doesn't have this limit: its files
+  are on your computer.
+- **The downloads are not signed** with a developer certificate yet. Check them against `SHA256SUMS.txt`.
+- The wallet believes the node it is connected to about balances and history. It checks the signatures itself, but
+  not the proof of work.

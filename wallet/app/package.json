@@ -1,0 +1,15 @@
+{
+  "name": "nostra-wallet",
+  "version": "0.2.0",
+  "private": true,
+  "description": "The Nostra desktop wallet. Every payment is signed with ML-DSA-65 and SLH-DSA-128s.",
+  "author": "Nostra",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node start.mjs",
+    "web": "node start.mjs --web",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  }
+}
