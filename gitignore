@@ -1,0 +1,16 @@
+# Made by wallet/app/make-desktop.mjs from web/
+wallet/app/ui/
+wallet/app/core/
+wallet/app/vendor/**
+!wallet/app/vendor/hashes/
+!wallet/app/vendor/hashes/LICENSE
+# Downloads and the Node.js they carry
+wallet/app/dist/
+wallet/app/.runtime/
+wallet/app/.pack-box/
+# Never commit a wallet
+*.wallet.json
+wallet.json
+chain/data/
+node_modules
+.DS_Store
