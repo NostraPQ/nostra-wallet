@@ -21,7 +21,7 @@ export function chartsTab() {
       <div class="hx-charts">
         ${card('cbal', 'Balance over time', 'Coins in this wallet, after every block and payment', 'wide')}
         ${card('cday', 'Payments by day', 'The last 14 days', '', '<span class="legend"><span><i style="background:var(--c2)"></i>Received</span><span><i style="background:var(--c3)"></i>Sent</span></span>')}
-        ${card('cfee', 'Fees paid', 'Running total, in coins')}
+        ${card('cfee', 'Fees paid', 'Running total, in N')}
       </div>
       <p class="hint hx-foot">Charts use the newest 50 payments and 50 mined blocks, which is what the node lists for one address.</p></div>`,
     async live() {
@@ -31,11 +31,11 @@ export function chartsTab() {
         + stat('Received', amount(t.received, 4), plural(t.inCount, 'payment'), 'in')
         + stat('Sent', amount(t.sent, 4), `${plural(t.outCount, 'payment')}, ${coins(t.fees, 4)} in fees`, 'out')
         + stat('Mined', nf(mined), mined === 1 ? 'block found by this address' : 'blocks found by this address', 'pick');
-      line($('#cbal'), balanceSeries(a), { unit: 'coins', h: 240, label: 'Balance over time', empty: 'Your balance shows here once coins arrive.' });
+      line($('#cbal'), balanceSeries(a), { unit: 'N', h: 240, label: 'Balance over time', empty: 'Your balance shows here once coins arrive.' });
       const last = balanceSeries(a).at(-1); $('#cbal-now').innerHTML = last ? amount(a.balance, 2) : '';
       bars($('#cday'), byDay(a).map(d => ({ label: day(d.day), values: [d.in, d.out] })), { h: 200, names: ['Received', 'Sent'], unit: 'payments', label: 'Payments by day', empty: 'No payments in the last 14 days.' });
       const fees = feeSeries(a);
-      if (fees.length > 2) line($('#cfee'), fees, { h: 200, unit: 'coins paid in fees', label: 'Fees paid', tick: v => nf(v, 4) });
+      if (fees.length > 2) line($('#cfee'), fees, { h: 200, unit: 'N paid in fees', label: 'Fees paid', tick: v => nf(v, 4) });
       else $('#cfee').innerHTML = `<p class="quiet ch-empty" style="min-height:200px"><span>${fees.length ? 'Only one fee so far. The line starts with the second.' : 'You haven’t paid any fees yet.'}</span></p>`;
       $('#cfee-now').innerHTML = t.fees ? `${amount(t.fees)} in all` : '';
     },

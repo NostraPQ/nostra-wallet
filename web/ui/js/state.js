@@ -90,8 +90,8 @@ export const importProblem = file => fileProblem(file, network().network);
 export const faucetHere = () => hasFaucet(network().network, node.features);
 // The block explorer's page for `path` on this network, or '' when the network has none.
 export const explorerAt = path => { const at = network().network?.explorer; return at ? `${at}/${path}` : ''; };
-// Amounts show the number and the Nostra mark as the coin sign. On a test network a small tag says so.
-export const NM = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="Nostra coins"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
+// Amounts show the number and the Nostra mark as the coin sign. The coin's unit is N, and the mark is read out as "N". On a test network a small tag says so.
+export const NM = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="N"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
 export const onTest = () => network().network?.kind !== 'main';
 export const testTag = () => onTest() ? '<span class="tag nt">Testnet</span>' : '';
 export const testCoins = () => 'coins';

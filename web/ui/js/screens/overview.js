@@ -272,7 +272,7 @@ export function overview() {
         try {
           const { amount: got, id: gift } = await node.faucet(me());
           rememberFaucet(gift); localStorage.setItem(key, String(Date.now())); say.innerHTML = '';
-          toast(`${coins(got)} coins are on their way.`, 'good');
+          toast(`${coins(got)} N are on their way.`, 'good');
         } catch (e) {
           const text = e?.message || 'The faucet didn’t answer properly.';
           // Only the faucet's own daily rule for this address starts the countdown ("This address already had…", or
