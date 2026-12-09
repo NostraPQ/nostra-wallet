@@ -11,7 +11,7 @@ export class WebMiner {
   }
   snapshot() {
     return { ...this.s, history: [...this.s.history], found: [...this.s.found], cores: WEB_CORES,
-      algorithms: [{ id: 'scrypt', title: 'scrypt', network: 'Testnet', ready: true, note: 'The testnet’s mining method.' }, { id: 'randomx', title: 'RandomX', network: 'Mainnet', ready: false, note: 'Mainnet will use RandomX. It comes with the desktop app later.' }] };
+      algorithms: [{ id: 'scrypt', title: 'scrypt', network: 'Every network', ready: true, note: 'Mining uses scrypt.' }] };
   }
   async state() { return this.snapshot(); }
   async start({ address, threads, algorithm = 'scrypt' }) {

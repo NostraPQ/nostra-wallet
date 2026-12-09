@@ -10,7 +10,7 @@ import { $, $$, copyBtn, download, esc, full, icon, kb, modal, nf, toast, when }
 import { ask } from '../keys.js';
 import { identicon } from '../scene.js';
 export { identicon };
-import { accountName, amount, cachedAccount, dirIcon, emptyState, explorerAt, faucetHere, go, isWatch, loadAccount, loading, me, net, node, page, saveBook, saveLabels, state, tabs, testTag, onTest, NM, tryAgain } from '../state.js';
+import { accountName, amount, cachedAccount, dirIcon, emptyState, explorerAt, faucetHere, go, finalHere, here, isWatch, loadAccount, loading, me, net, netChip, node, onTest, page, saveBook, saveLabels, seasonHere, state, tabs, testTag, NM, tryAgain } from '../state.js';
 import { DESKTOP } from '../host.js';
 import { chartsTab, networkTab } from './portfolio.js';
 
@@ -47,6 +47,8 @@ const noPayments = () => emptyState({ title: 'No payments yet', text: `${faucetH
 
 // A short list for the overview: payments and blocks this address mined, newest first.
 // Each row carries its own name for screen readers: what it was, who with and how much.
+// How many blocks hold a payment: its own block counted, 0 while it waits for one.
+const confOf = p => (p?.height ? Math.max(1, Number(state.status?.height ?? p.height) - p.height + 1) : 0);
 export function feedList(list, n = 6, mined = []) {
   if (!list.length && !mined.length) return noPayments();
   const rows = [...list.map(p => ({ p, t: p.time ?? Infinity })), ...mined.map(b => ({ b, t: b.time ?? 0 }))].sort((x, y) => y.t - x.t).slice(0, n);
@@ -54,8 +56,8 @@ export function feedList(list, n = 6, mined = []) {
     if (b) return `<li><a href="#/tx/${esc(b.id)}" aria-label="Block reward #${nf(b.height)}, mined, plus ${coins(b.reward, 4)} N. Open it"><span class="dir mined">${icon('pick')}</span><span class="t"><b>Block reward #${nf(b.height)}</b><span>Mined · ${when(b.time)}</span></span><span class="a amt-in">+${coins(b.reward, 4)}${NM}</span></a></li>`;
     const out = p.from === me(), self = out && p.to === me(), other = out ? p.to : p.from;
     const who = self ? 'This account' : whoIs(other), label = state.labels[p.id], what = label || (self ? 'To yourself' : out ? 'Sent' : 'Received');
-    const sayRow = `${what}${self ? '' : `, ${out ? 'to' : 'from'} ${who || cut(other, 6, 4)}`}, ${self ? '' : out ? 'minus ' : 'plus '}${coins(p.amount, 4)} N${p.height ? '' : ', waiting'}. Open it`;
-    return `<li><a href="#/tx/${esc(p.id)}" aria-label="${esc(sayRow)}">${dirIcon(out)}<span class="t"><b>${label ? esc(label) : self ? 'To yourself' : out ? 'Sent' : 'Received'}</b><span class="wt"><span class="w${who ? '' : ' mono'}">${esc(who || cut(other, 6, 4))}</span><span class="tm"> · ${p.time ? when(p.time) : 'waiting'}</span></span></span><span class="a ${out ? '' : 'amt-in'}">${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}${p.height ? '' : '<small>Waiting</small>'}</span></a></li>`;
+    const sayRow = `${what}${self ? '' : `, ${out ? 'to' : 'from'} ${who || cut(other, 6, 4)}`}, ${self ? '' : out ? 'minus ' : 'plus '}${coins(p.amount, 4)} N${p.height ? (confOf(p) < finalHere() ? `, ${confOf(p)} of ${finalHere()} confirmations` : '') : ', waiting'}. Open it`;
+    return `<li><a href="#/tx/${esc(p.id)}" aria-label="${esc(sayRow)}">${dirIcon(out)}<span class="t"><b>${label ? esc(label) : self ? 'To yourself' : out ? 'Sent' : 'Received'}</b><span class="wt"><span class="w${who ? '' : ' mono'}">${esc(who || cut(other, 6, 4))}</span><span class="tm"> · ${p.time ? when(p.time) : 'waiting'}</span></span></span><span class="a ${out ? '' : 'amt-in'}">${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}${p.height ? (confOf(p) < finalHere() ? `<small>${confOf(p)} of ${finalHere()}</small>` : '') : '<small>Waiting</small>'}</span></a></li>`;
   }).join('')}</ul>`;
 }
 
@@ -120,7 +122,7 @@ function payRow(p) {
   const out = p.from === me(), self = out && p.to === me(), other = out ? p.to : p.from, who = self ? 'This account' : whoIs(other), label = state.labels[p.id];
   const kind = self ? 'To yourself' : out ? 'Sent' : 'Received';
   return `<tr data-go="#/tx/${esc(p.id)}" tabindex="0"><td class="c-who"><span class="hx-who">${dirIcon(out)}<span class="hx-t"><b>${label ? esc(label) : kind}</b><span>${label ? `${kind} · ` : ''}${who ? esc(who) : `<span class="mono">${esc(cut(other, 10, 6))}</span>`}</span></span></span></td>
-    <td class="c-st">${p.height ? `<span class="hx-st ok">In block ${nf(p.height)}</span>` : '<span class="hx-st wait">Waiting for a block</span>'}</td><td class="c-sig" data-sig="${esc(p.id)}">${sigMark(p)}</td>
+    <td class="c-st">${p.height ? (confOf(p) < finalHere() ? `<span class="hx-st wait" title="In block ${nf(p.height)}. Final at ${finalHere()} confirmations.">${confOf(p)} of ${finalHere()} confirmations</span>` : `<span class="hx-st ok">In block ${nf(p.height)}</span>`) : '<span class="hx-st wait">Waiting for a block</span>'}</td><td class="c-sig" data-sig="${esc(p.id)}">${sigMark(p)}</td>
     <td class="c-time">${p.time ? when(p.time) : 'Not yet'}</td><td class="c-fee r">${out ? `${coins(p.fee, 4)}${NM}` : '—'}</td>
     <td class="c-amt r ${out ? '' : 'amt-in'}"><b>${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}</b></td></tr>`;
 }
@@ -192,7 +194,7 @@ export function send(tab = 'pay') {
     let signed = null;
     const c = checkRecipient(state.book, to), risky = c.kind === 'lookalike';
     const details = `<p class="flabel">To${c.kind === 'saved' ? ` · ${esc(c.contact.name)}` : ''}</p>${fullAddress(to)}
-      <dl class="kv mt">${many() ? `<div><dt>From</dt><dd>${esc(accountName())} <span class="sub mono">${esc(cut(me(), 6, 4))}</span></dd></div>` : ''}<div><dt>They get</dt><dd>${amount(v)}</dd></div><div><dt>Fee</dt><dd>${amount(fe)} <span class="sub">${speedPick === 'fast' ? 'fast' : 'normal'}</span></dd></div><div class="tot"><dt>Total</dt><dd><b>${amount(v + fe)}</b></dd></div>${note ? `<div><dt>Note</dt><dd>${esc(note)} <span class="sub">(kept on this device as the payment’s label)</span></dd></div>` : ''}</dl>`;
+      <dl class="kv mt">${many() ? `<div><dt>From</dt><dd>${esc(accountName())} <span class="sub mono">${esc(cut(me(), 6, 4))}</span></dd></div>` : ''}<div><dt>Network</dt><dd>${netChip()} <span class="sub">${onTest() ? 'Its N has no value.' : 'Real N.'}</span></dd></div><div><dt>They get</dt><dd>${amount(v)}</dd></div><div><dt>Fee</dt><dd>${amount(fe)} <span class="sub">${speedPick === 'fast' ? 'fast' : 'normal'}</span></dd></div><div class="tot"><dt>Total</dt><dd><b>${amount(v + fe)}</b></dd></div>${note ? `<div><dt>Note</dt><dd>${esc(note)} <span class="sub">(kept on this device as the payment’s label)</span></dd></div>` : ''}</dl>`;
     const d = modal({
       title: 'Check and confirm',
       body: `${details}<div class="mt">${recipientNote(to, { full: true })}</div><div id="fresh"></div>
@@ -303,7 +305,7 @@ export function send(tab = 'pay') {
       // the last answer is enough to open the form at once; live() brings the fresh one
       const f = $('#f');
       // Nothing to spend yet: say so up front, with the two ways to get coins, instead of letting the form fail later.
-      const noCoins = () => { if ($('#f') && !$('#nocoins') && state.account && left(0n) === 0n && BigInt(state.account.balance ?? 0) === 0n) f.querySelector('.sheet-b').insertAdjacentHTML('afterbegin', `<div class="note" id="nocoins"><div><b>Nothing to send yet</b>This account has no coins. <a href="#/receive">Receive some</a>${onTest() ? ' or get free ones from the faucet on the <a href="#/overview">overview</a>' : ''}.</div></div>`); };
+      const noCoins = () => { if ($('#f') && !$('#nocoins') && state.account && left(0n) === 0n && BigInt(state.account.balance ?? 0) === 0n) f.querySelector('.sheet-b').insertAdjacentHTML('afterbegin', `<div class="note" id="nocoins"><div><b>Nothing to send yet</b>This account has no coins. <a href="#/receive">Receive some</a>${faucetHere() ? ' or get free ones from the faucet on the <a href="#/overview">overview</a>' : ''}.</div></div>`); };
       noCoins();
       const fill = link => {
         f.to.value = link.address; if (link.amount) f.amt.value = link.amount;
@@ -498,6 +500,8 @@ export function sigCards(s) {
 
 // RECEIVE
 // One terminal command with this account's address in it, and a button that copies the whole line.
+// The commands name the network wherever it isn't the one the `nostra` command joins by itself.
+const cli = () => (here().cli ? ` ${here().cli}` : ''), onNet = () => (here().cli ? `on the ${here().label.toLowerCase()} ` : '');
 const cmdRow = (title, text, command) => `<div class="mc-row"><div class="mc-t"><b>${title}</b><p>${text}</p></div>
   <div class="mc-cmd"><code>${esc(command)}</code><button class="btn sm" type="button" data-copy="${esc(command)}" aria-label="Copy the command: ${esc(title)}">Copy</button></div></div>`;
 export function receive() {
@@ -531,12 +535,12 @@ export function receive() {
             <li class="warn"><span class="fi" aria-hidden="true">${icon('shield')}</span><div><b>Only Nostra wallets can pay it</b><p>It starts with 0x, but it isn’t an Ethereum address. It has 64 characters after 0x. MetaMask, other Ethereum wallets and exchanges can’t send to it, because they can’t make post-quantum signatures.</p></div></li>
             <li><span class="fi" aria-hidden="true">${icon('pick')}</span><div><b>Mining rewards land here too</b><p>Blocks you mine pay this address. They can be spent after 20 more blocks.</p></div></li>
           </ul></div>
-        <div class="k-panel sheet minecmd"><div class="sheet-h"><h3>${icon('pick')} Mine to this wallet</h3>${onTest() ? '<span class="tag">Testnet</span>' : ''}</div>
+        <div class="k-panel sheet minecmd"><div class="sheet-h"><h3>${icon('pick')} Mine to this wallet</h3><span class="tag">${esc(here().label)}</span></div>
           <div class="sheet-b">
             <p class="mc-lead">Run a miner or a node on any computer and let it pay ${many() ? 'this account' : 'this wallet'}. The commands below carry this address. The keys stay here.</p>
             <div class="mc-rows">
-              ${cmdRow('Mine', 'Mines to this address with all cores but one. Add <span class="mono">--threads 4</span> to choose.', `nostra mine ${me()}`)}
-              ${cmdRow('Run a public node', 'A full node others can connect to (open port 4300). It announces this address for node rewards.', `nostra node --public --reward ${me()}`)}
+              ${cmdRow('Mine', `Mines ${onNet()}to this address with all cores but one. Add <span class="mono">--threads 4</span> to choose.`, `nostra mine ${me()}${cli()}`)}
+              ${cmdRow('Run a public node', `A full node others can connect to (open port ${here().port}).${seasonHere() ? ' It announces this address for node rewards.' : ' It mines nothing: it keeps the network strong.'}`, `nostra node --public${seasonHere() ? ` --reward ${me()}` : ''}${cli()}`)}
             </div>
             <p class="hint mc-foot">No <span class="mono">nostra</span> command yet? It installs with one line on Mac, Linux and Windows. See <a href="https://docs.nostra.sh/mine-in-the-terminal" target="_blank" rel="noopener">how to install it</a>.</p>
           </div></div>
@@ -621,21 +625,22 @@ export function history(tab = 'payments') {
 
 // One payment, at #/tx/<id>: what it was, how settled it is, every detail, both signatures and a private note.
 // A reward for a block this address mined opens here too, under the block's id.
-export const FINAL = 7; // confirmations after which a payment is called final
 const FAUCET_IDS = 'nostra-faucet-ids'; // payments this device asked the faucet for, so they can be named
 // Kept per address, so the note leaves with its wallet (state.js: forgetFaucet). The list without an address is the
 // older, shared one: still read, no longer written.
 const idList = key => { try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : []; } catch { return []; } };
 const faucetIds = () => [...idList(`${FAUCET_IDS}:${me()}`), ...idList(FAUCET_IDS)];
 export const rememberFaucet = id => { try { const key = `${FAUCET_IDS}:${me()}`; if (id && !faucetIds().includes(id)) localStorage.setItem(key, JSON.stringify([id, ...idList(key)].slice(0, 40))); } catch { /* not kept; the payment still shows as received */ } };
-// One stone per confirmation, seven in a course. The words say the same for screen readers.
+// One stone per confirmation. On the testnet seven make a course. On mainnet a hundred make a wall, laid course by
+// course, with the count in words beside it. The words say the same for screen readers.
+const about = blocks => { const m = Math.max(1, Math.round(blocks * here().blockSeconds / 60)); return m < 60 ? `${m} minute${m === 1 ? '' : 's'}` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 function settled(conf, extra = '') {
-  const all = Math.max(0, Number(conf) || 0), n = Math.min(FINAL, all);
-  const words = !n ? 'Waiting for a block' : n >= FINAL ? 'Final' : `${n} of ${FINAL} confirmations`;
-  const more = extra || (!n ? 'It lands with the next block, in about a minute.' : n >= FINAL ? `${nf(all)} blocks are built on it.` : 'Each new block adds one. Final at seven.');
-  return `<div class="stones" role="img" aria-label="${words}">${Array.from({ length: FINAL }, (_, i) => `<i${i < n ? ' class="on"' : ''}></i>`).join('')}</div><p class="tx-say"><b>${words}</b><span>${more}</span></p>`;
+  const F = finalHere(), all = Math.max(0, Number(conf) || 0), n = Math.min(F, all);
+  const words = !n ? 'Waiting for a block' : n >= F ? 'Final' : `${n} of ${F} confirmations`;
+  const more = extra || (!n ? 'It lands with the next block, in about a minute.' : n >= F ? `${nf(all)} blocks are built on it.` : F > 7 ? `Each new block adds one. Final at ${F}, in about ${about(F - n)}.` : 'Each new block adds one. Final at seven.');
+  return `<div class="stones${F > 7 ? ' wall' : ''}" role="img" aria-label="${words}">${Array.from({ length: F }, (_, i) => `<i${i < n ? ` class="on${i === n - 1 && n < F ? ' new' : ''}"` : ''}></i>`).join('')}</div><p class="tx-say"><b>${words}</b><span>${more}</span></p>`;
 }
-const stateTag = conf => (Number(conf) >= FINAL ? '<span class="tag ok">Final</span>' : Number(conf) > 0 ? '<span class="tag wait">Confirming</span>' : '<span class="tag wait">Waiting</span>');
+const stateTag = conf => (Number(conf) >= finalHere() ? '<span class="tag ok">Final</span>' : Number(conf) > 0 ? `<span class="tag wait">${Number(conf)} of ${finalHere()}</span>` : '<span class="tag wait">Waiting</span>');
 // An address, shown short (its start and its end; in full on hover, and the copy button copies all of it). This
 // account is marked "You", a saved or own name is shown above it.
 function party(label, a) {
@@ -760,7 +765,7 @@ export function payment(id) {
     // Each new block: the stones fill in, and a waiting payment gets its block.
     async live() {
       if (b) return paint();
-      if (!p || Number(p.confirmations) > FINAL) return;
+      if (!p || Number(p.confirmations) > finalHere()) return;
       try { p = await node.payment(id); } catch { return; }
       paint();
     },

@@ -58,6 +58,7 @@ const desktopParts = {
   hello: () => local('hello'),
   settings: () => local('settings'),
   saveSettings: s => local('settings', 'PUT', s),
+  chooseNetwork: id => local('network', 'PUT', { id }),
   miner: {
     native: true,
     state: () => local('miner'),

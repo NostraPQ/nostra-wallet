@@ -1,4 +1,4 @@
-// Inheritance and recovery. NEEDS CHAIN SUPPORT (docs/quantus-fork-plan.md, phase 3): the owner names a backup
+// Inheritance and recovery. NEEDS CHAIN SUPPORT: the owner names a backup
 // address and a waiting time, signed with both keys. If the account doesn't move for that long, the backup can
 // claim it, and any move by the owner resets the clock. This is the wallet's half; nothing is sent yet.
 //

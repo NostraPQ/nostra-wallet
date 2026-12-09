@@ -63,7 +63,7 @@ export function security(tab = 'keys') {
     },
   };
 
-  // Inheritance and recovery (docs/quantus-fork-plan.md, phase 3). Signed here; sending needs chain support.
+  // Inheritance and recovery. Signed here; sending needs chain support.
   if (tab === 'recovery') return {
     html: `${head}<div class="deck">
       <form class="k-panel sheet s7" id="recf"><div class="sheet-h"><h3>${icon('shield')} Inheritance and recovery</h3>${needs()}</div><div class="sheet-b">

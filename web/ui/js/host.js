@@ -1,6 +1,7 @@
 // Where the wallet runs. The desktop app keeps the locked wallet file on disk and mines in native threads.
 // The website keeps it in this browser and mines in web workers. The screens use the same calls for both.
 import { createNode } from '../../core/node.js';
+import { webApi } from '../../core/networks.js';
 import { WebMiner } from './web-miner.js';
 import { idbDel, idbGet, idbSet } from './idb.js';
 import { walletName } from '../../core/accounts.js';
@@ -105,6 +106,7 @@ export const host = DESKTOP ? {
   removeWallet: () => local('vault', 'DELETE'),
   settings: () => local('settings'),
   saveSettings: s => local('settings', 'PUT', s),
+  chooseNetwork: id => local('network', 'PUT', { id }),
   miner: {
     native: true,
     state: () => local('miner'),
@@ -147,6 +149,11 @@ export const host = DESKTOP ? {
 };
 
 // The website talks to its own /api. The desktop app forwards /api to the node chosen in Settings.
-export let node = createNode({ base: '/api' });
-export function useAdapter(adapter) { node = createNode({ base: '/api', adapter }); if (!DESKTOP) host.miner.node = node; }
+// The web wallet asks the node of the network picked in Settings (kept on this device), or its own site's /api
+// while there is nothing to pick (core/networks.js: webApi). The desktop app always asks its own /api.
+export const PICKED = 'nostra-network';
+const picked = () => { try { return DESKTOP ? '' : localStorage.getItem(PICKED) ?? ''; } catch { return ''; } };
+const apiBase = () => (DESKTOP ? '/api' : webApi(picked()));
+export let node = createNode({ base: apiBase() });
+export function useAdapter(adapter) { node = createNode({ base: apiBase(), adapter }); if (!DESKTOP) host.miner.node = node; }
 if (!DESKTOP) host.miner = new WebMiner(() => node);

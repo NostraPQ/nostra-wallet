@@ -140,7 +140,7 @@ const jobs = {
     if (index) { try { switchTo(index); } catch { /* falls back to account I */ } }
     // A file brought in from outside may have been made with lighter lock settings (fewer scrypt rounds), which
     // makes its password cheaper to guess. It is locked again the current way before it is kept. If its password is
-    // too short for today's rule, the file stays as it came. (design/wallet-security-review.md, finding 6)
+    // too short for today's rule, the file stays as it came.
     if (reseal && (vault.kdf.N < KDF.N || vault.kdf.r < KDF.r || vault.kdf.p < KDF.p)) {
       try { return { ...summary(), vault: await sealed(password) }; } catch { /* kept as it came */ }
     }
@@ -159,7 +159,7 @@ const jobs = {
     if (!secret) throw new Error('Unlock the wallet first.');
     if (secret.kind !== 'phrase') throw new Error('This wallet has no 24 words to check.');
     // Exactly three places a time, and a few wrong tries per unlock: enough for someone reading from paper, useless
-    // for guessing the words one by one without the password. (design/wallet-security-review.md, finding 3)
+    // for guessing the words one by one without the password.
     const asked = Object.entries(picks ?? {}).map(([i, w]) => [Number(i), w]);
     if (asked.length !== 3 || new Set(asked.map(([i]) => i)).size !== 3 || asked.some(([i]) => !Number.isInteger(i) || i < 0 || i > 23)) throw new Error('The check takes three words.');
     if (wrongChecks >= MAX_WRONG_CHECKS) throw new Error('Too many wrong tries. Log out, unlock again, then check your backup.');

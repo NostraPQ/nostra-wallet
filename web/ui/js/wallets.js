@@ -1,4 +1,4 @@
-// The Wallets sheet (design/wallet-flows.md, founder 7 Dec): the one place in the app for everything about wallets.
+// The Wallets sheet: the one place in the app for everything about wallets.
 // Desktop: a centred panel over a dimmed page; phones: a bottom sheet. Esc, the backdrop and the browser's Back
 // button close it, and focus stays inside while it is open (a modal <dialog>).
 // View 1: the open wallet as a header card (copy, rename, more), its accounts, the other wallets, Add a wallet,

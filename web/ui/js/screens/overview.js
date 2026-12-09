@@ -3,7 +3,7 @@
 import { coins, cut } from '../../../core/money.js';
 import { spendable } from '../../../core/history.js';
 import { $, esc, icon, nf, secs, speed, toast } from '../dom.js';
-import { accountName, cachedAccount, faucetHere, host, isWatch, loadAccount, me, netName, node, state, testTag, NM, tryAgain } from '../state.js';
+import { accountName, cachedAccount, faucetHere, host, isWatch, loadAccount, me, netName, netTag, node, onTest, state, testTag, NM, tryAgain } from '../state.js';
 import { arm, disarm } from '../minerule.js';
 import { feedList, rememberFaucet } from './wallet.js';
 
@@ -224,13 +224,14 @@ export function overview() {
             <div class="end" aria-hidden="true"></div>
             <canvas class="engrave" aria-hidden="true"></canvas>
             <div class="foil" aria-hidden="true"></div>
-            <div class="face"><div class="l">Balance <span>${esc(isWatch() ? 'Watch only' : accountName())}</span></div><div class="big" id="bal"><span class="balwait">Waiting for the node…</span></div><div class="unit">${testTag()}</div></div>
+            <div class="face"><div class="l">Balance <span>${esc(isWatch() ? 'Watch only' : accountName())}</span></div><div class="big" id="bal"><span class="balwait">Waiting for the node…</span></div><div class="unit">${netTag()}</div></div>
             <div class="serial" title="This wallet’s address">${esc(groups4(a0))}</div>
             <p class="motto" lang="la" title="Signed twice">Bis signatum.<svg viewBox="0 0 160 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 4.6C24 2 58 6 100 3.3c25-1.6 45-1.2 60 0-15-.2-35-.3-60 1.3C58 7.3 24 3.4 0 4.6Z"/></svg></p>
             <div class="vault"><img src="ui/art/cista-2.webp" width="1120" height="896" decoding="async" alt="Engraving of a strongbox built like a small temple, with a round vault door and wheel. Beside it, tall stacks of coins step up like stairs, and large Nostra coins marked with the N lean in front"></div>
             <div class="shine" aria-hidden="true"></div>
           </article>
           </div>
+          <p class="netnote" id="netnote"${onTest() ? ' hidden' : ''}><b>Same address, separate coins.</b> Your 24 words give this address on the testnet too. Testnet N stay there: they are not real N and never move to the mainnet.</p>
           <div class="ov-acts">${isWatch() ? '' : `<a class="act main" href="#/send" aria-label="Send: pay an address"><i>${icon('send')}</i><b>Send</b><span>Pay an address</span></a>`}<a class="act" href="#/receive" aria-label="${isWatch() ? 'Show the address and its code' : 'Receive: your address and code'}"><i>${icon('recv')}</i><b>${isWatch() ? 'Show the address' : 'Receive'}</b><span>${isWatch() ? 'The address and its code' : 'Your address and code'}</span></a><button class="act" type="button" data-copy="${esc(a0)}" aria-label="Copy address ${esc(cut(a0, 6, 4))}"><i>${icon('copy')}</i><b>Copy address</b><span>${esc(cut(a0, 6, 4))}</span></button><button class="act" id="tap" type="button" aria-label="Get testnet N from the faucet" hidden><i>${icon('plus')}</i><b>Get testnet N</b><span>From the faucet</span></button></div><div id="tapsay"></div>
         </section>
         <aside class="stele" aria-label="At a glance">
@@ -278,7 +279,7 @@ export function overview() {
           // Only the faucet's own daily rule for this address starts the countdown ("This address already had…", or
           // "You already had…" from an older node). Every other answer (the faucet is empty or busy, the connection's
           // own limit, no network, a refused payment) sent nothing: it is said here, with a button to ask again.
-          if (e?.status === 429 && /already had/i.test(text)) { localStorage.setItem(key, String(Date.now())); say.innerHTML = ''; toast('This address already had testnet coins today.', 'bad'); }
+          if (e?.status === 429 && /already had/i.test(text)) { localStorage.setItem(key, String(Date.now())); say.innerHTML = ''; toast('This address already had testnet N today.', 'bad'); }
           // No answer in time doesn't mean no coins: the faucet may still be signing the gift.
           else if (e?.slow) tryAgain(say, { title: 'The faucet is slow right now', text: 'It didn’t answer within a minute. The coins may still be on their way: look at Activity below before asking again.', again: ask });
           else tryAgain(say, { title: 'No coins were sent', text, again: ask });

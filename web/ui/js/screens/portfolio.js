@@ -3,7 +3,7 @@ import { coins } from '../../../core/money.js';
 import { balanceSeries, byDay, feeSeries, totals } from '../../../core/history.js';
 import { bars, line } from '../charts.js';
 import { $, esc, icon, nf, secs, speed } from '../dom.js';
-import { loadAccount, node, state, amount, onTest } from '../state.js';
+import { here, loadAccount, node, state, amount, onTest } from '../state.js';
 
 const day = t => (Math.floor(t / 86400) === Math.floor(Date.now() / 86_400_000) ? 'Today' : new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })); // the day buckets are UTC days
 const plural = (n, one, many = `${one}s`) => `${nf(n)} ${n === 1 ? one : many}`;
@@ -27,7 +27,7 @@ export function chartsTab() {
     async live() {
       const a = await loadAccount(); if (!$('#totals')) return;
       const t = totals(a), mined = a.mined?.count ?? 0;
-      $('#totals').innerHTML = stat('Balance', amount(a.balance, 4), onTest() ? 'on the test network' : 'in this wallet', 'chart')
+      $('#totals').innerHTML = stat('Balance', amount(a.balance, 4), onTest() ? `on the ${here().label.toLowerCase()}` : 'on the mainnet', 'chart')
         + stat('Received', amount(t.received, 4), plural(t.inCount, 'payment'), 'in')
         + stat('Sent', amount(t.sent, 4), `${plural(t.outCount, 'payment')}, ${coins(t.fees, 4)} in fees`, 'out')
         + stat('Mined', nf(mined), mined === 1 ? 'block found by this address' : 'blocks found by this address', 'pick');

@@ -3,10 +3,11 @@
 // a short line on the left, its control or value on the right.
 import { $, copyBtn, download, esc, icon, nf, onSubmit, toast } from '../dom.js';
 import { autoLockMinutes, isUnlocked, lock, setAutoLock } from '../keys.js';
-import { accountActs, amount, go, host, isWatch, me, needs, node, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
+import { accountActs, amount, go, here as netHere, host, isWatch, me, needs, node, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
 import { sigil } from '../sigil.js';
 import { NAME_MAX, defaultName } from '../../../core/accounts.js';
-import { useAdapter } from '../host.js';
+import { PICKED, useAdapter } from '../host.js';
+import { webChoices } from '../../../core/networks.js';
 import { setTheme, themeChoice } from '../theme.js';
 import { cut } from '../../../core/money.js';
 // The header's moon button changes the theme too: the choice shown here follows it.
@@ -16,7 +17,7 @@ const FEATURES = [
   ['send', 'Send and receive'],
   ['signedPayments', 'Show and check both signatures'],
   ['mining', 'Mining'],
-  ['faucet', 'Testnet faucet'],
+  ['faucet', 'Faucet'],
   ['phraseBackup', '24-word backup'],
   ['keyChange', 'Change keys, keep the address'],
   ['keysOnce', 'Keys stored on chain once'],
@@ -96,6 +97,8 @@ function renameInPlace(r, index) {
 export function settings(to) {
   let showConn = null; // fills the Connection box; set once the screen is drawn
   const desktop = host.kind === 'desktop', s = state.settings ?? {}, here = desktop ? 'computer' : 'browser';
+  // The networks to choose from: on the desktop, those the app can open on; on the web, those with a web API.
+  const nets = desktop ? (state.hello?.networks ?? []) : webChoices().map(n => ({ id: n.id, label: n.label })), netNow = desktop ? state.hello?.network : netHere().id;
   const watch = isWatch(), open = isUnlocked(), locked = Boolean(state.vault) && !watch && !open;
   const adapters = state.hello?.adapters ?? [{ name: node.adapter, title: node.title }];
   const phrase = state.info?.kind === 'phrase';
@@ -136,12 +139,13 @@ export function settings(to) {
         <div class="set-r set-foot"><p class="say" role="status"></p><div class="set-c"><button class="btn main">Save and connect</button></div></div>
       </form>` : ''}
       <div class="k-panel sheet set-p">
-        ${row('Connection', desktop ? '' : `The node behind this website, at <span class="mono">${esc(location.origin)}/api</span>.`, '<span id="conntag"><span class="tag">Asking</span></span>', { cls: 'set-keep' })}
+        ${nets.length > 1 ? row('Network', `Each network has its own coins. The same 24 words give the same address on each, with a balance of its own. Testnet N are not real N.${desktop ? ' The wallet opens on the network chosen here, with that network’s own wallet files.' : ''}`, `<div class="seg" id="netpick" role="group" aria-label="Network">${nets.map(n => `<button type="button" data-n="${n.id}" aria-pressed="${n.id === netNow}">${esc(n.label)}</button>`).join('')}</div>`) : ''}
+        ${row('Connection', desktop ? '' : node.base.startsWith('/') ? `The node behind this website, at <span class="mono">${esc(location.origin + node.base)}</span>.` : `The ${esc(netHere().label.toLowerCase())} node, at <span class="mono">${esc(node.base)}</span>.`, '<span id="conntag"><span class="tag">Asking</span></span>', { cls: 'set-keep' })}
         <div id="conn" aria-live="polite"><div class="set-r set-d"><p class="loading"><span class="spin"></span> Asking the node…</p></div></div>
       </div>
       <div class="k-panel sheet set-p">
         <div class="set-cap"><h3>What this node can do</h3><p>Parts that wait for the chain are marked.</p></div>
-        ${FEATURES.map(([k, name]) => `<div class="set-r set-d"><div class="set-t"><b>${name}</b></div><div class="set-c">${node.features[k] ? '<span class="tag ok">Yes</span>' : needs()}</div></div>`).join('')}
+        ${FEATURES.filter(([k]) => k !== 'faucet' || netHere().faucet).map(([k, name]) => `<div class="set-r set-d"><div class="set-t"><b>${name}</b></div><div class="set-c">${node.features[k] ? '<span class="tag ok">Yes</span>' : needs()}</div></div>`).join('')}
       </div>`;
 
   // About: the cryptography in short, and the version on the desktop.
@@ -232,6 +236,18 @@ export function settings(to) {
       $('#exp')?.addEventListener('click', () => { download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); });
       $('#locknow')?.addEventListener('click', () => lock());
       // The shortcut list is the one the ? key opens.
+      // Picking a network reloads the wallet on that network's node. A wallet file stays tied to its own network.
+      $('#netpick')?.addEventListener('click', async e => {
+        const b = e.target.closest('[data-n]'); if (!b || b.getAttribute('aria-pressed') === 'true') return;
+        if (desktop) {
+          // The desktop app runs one network at a time: the choice is kept and used when the wallet opens again.
+          try { await host.chooseNetwork(b.dataset.n); } catch (err) { return toast(err.message, 'bad'); }
+          for (const x of $('#netpick').querySelectorAll('[data-n]')) x.setAttribute('aria-pressed', String(x === b));
+          return toast(`Saved. Close the wallet and open it again: it opens on the ${b.textContent.toLowerCase()}.`, 'good');
+        }
+        try { localStorage.setItem(PICKED, b.dataset.n); } catch { return toast('This browser can’t keep the choice.', 'bad'); }
+        location.reload();
+      });
       $('#keys')?.addEventListener('click', () => dispatchEvent(new KeyboardEvent('keydown', { key: '?' })));
       // The web wallet always uses the node behind its own website, so it has no node form.
       if ($('#nf')) onSubmit($('#nf'), 'Saving…', async () => {

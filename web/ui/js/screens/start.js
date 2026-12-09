@@ -41,7 +41,7 @@ async function opened(result) {
     try { state.info = { ...state.info, ...(await ask('useAccount', { index: state.active })) }; } catch { state.active = 0; }
   }
   setUnlocked();
-  land(); // the finished flow's step is replaced, so Back never returns into it (design/wallet-flows.md)
+  land(); // the finished flow's step is replaced, so Back never returns into it
   if (added) toast(`${thisWallet()?.name ?? 'The new wallet'} is ready and open.`, 'good');
   if (other) keptOther(other, result.vault.address);
   keepStorage();
@@ -102,20 +102,35 @@ function wirePassword(form) {
   };
 }
 
+// The desktop app runs on one network at a time; with more than one open, the welcome screen names it and offers the
+// others for the next start (each network keeps its own wallet files).
+const netChoiceLine = () => {
+  const nets = host.kind === 'desktop' ? state.hello?.networks ?? [] : [];
+  if (nets.length < 2) return '';
+  const now = nets.find(n => n.id === state.hello.network);
+  return `<p class="sub fine" id="netline">On the ${esc((now?.label ?? '').toLowerCase())}. Open on another network next time: ${nets.filter(n => n !== now).map(n => `<button class="more" type="button" data-n="${esc(n.id)}">${esc(n.label)}</button>`).join(', ')}.</p>`;
+};
+
 export function welcome() {
   const back = state.adding && state.vault ? thisWallet() : null;
   return {
     bare: true,
     // Start the key worker once the screen is up and the page is quiet, so a new wallet's words appear at once.
     // On a slow link it waits for the page (and its pictures) to finish loading first, so it never competes with them.
-    run() { const warm = () => setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => ask('ready').catch(() => {})), 1200); if (document.readyState === 'complete') warm(); else addEventListener('load', warm, { once: true }); },
+    run() {
+      $('#netline')?.addEventListener('click', async e => {
+        const b = e.target.closest('[data-n]'); if (!b) return;
+        try { await host.chooseNetwork(b.dataset.n); } catch (err) { return toast(err.message, 'bad'); }
+        toast(`Saved. Close the wallet and open it again: it opens on the ${b.textContent.toLowerCase()}.`, 'good');
+      });
+      const warm = () => setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => ask('ready').catch(() => {})), 1200); if (document.readyState === 'complete') warm(); else addEventListener('load', warm, { once: true }); },
     html: stage({ art: 'forum', alt: 'An engraved Roman forum with the Nostra N', tag: TAG(), site: true, la: back ? 'Arca nova' : 'Salve', en: back ? 'Add another wallet' : `The post-quantum wallet, ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}`,
       lead: back ? `It sits next to your other wallets ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}, with its own 24 words and its own password.` : 'Every payment carries two signatures, <span style="white-space:nowrap">ML-DSA-65</span> and <span style="white-space:nowrap">SLH-DSA</span>. Your keys never leave this device.',
       // Adding next to an open wallet: the four ways in, as tiles, inside the app (founder, 7 Dec).
       body: back ? `<p class="sub fine addback"><a class="more" href="#/back">${icon('back')} Back to ${esc(back.name)}</a></p><nav class="addways" aria-label="Ways to add a wallet">${[
         ['create', 'plus', 'Make a new wallet', 'New 24 words and a password'], ['restore', 'key', 'Restore from 24 words', 'Bring back a wallet you already have'],
         ['import', 'doc', 'Open a wallet file', 'A copy saved from a Nostra wallet'], ['watch', 'eye', 'Watch an address', 'Follow it, with no keys here'],
-      ].map(([h, i, t, s], n) => `<a class="addway${n ? '' : ' main'}" href="#/${h}" aria-label="${t}. ${s}."><i aria-hidden="true">${icon(i)}</i><b>${t}</b><span>${s}</span></a>`).join('')}</nav>` : '<div class="acts"><a class="btn main" href="#/create">Make a new wallet</a><a class="btn" href="#/restore">Restore from 24 words</a></div><p class="sub fine">Have a wallet file? <a class="more" href="#/import">Open it here</a>. Want to just follow an address? <a class="more" href="#/watch">Watch it</a>, with no keys here.</p><p class="sub fine">New to Nostra? <a class="more" href="https://nostra.sh" rel="noopener">Read about it on nostra.sh</a>.</p>',
+      ].map(([h, i, t, s], n) => `<a class="addway${n ? '' : ' main'}" href="#/${h}" aria-label="${t}. ${s}."><i aria-hidden="true">${icon(i)}</i><b>${t}</b><span>${s}</span></a>`).join('')}</nav>` : '<div class="acts"><a class="btn main" href="#/create">Make a new wallet</a><a class="btn" href="#/restore">Restore from 24 words</a></div><p class="sub fine">Have a wallet file? <a class="more" href="#/import">Open it here</a>. Want to just follow an address? <a class="more" href="#/watch">Watch it</a>, with no keys here.</p><p class="sub fine">New to Nostra? <a class="more" href="https://nostra.sh" rel="noopener">Read about it on nostra.sh</a>.</p>' + netChoiceLine(),
       foot: `<div><h3>Two signatures</h3><p>ML-DSA-65 (lattice maths) and SLH-DSA-SHA2-128s (hash maths) sign every payment. Breaking one isn’t enough.</p></div>
         <div><h3>24 words</h3><p>One list of words brings back both keys. They’re made with hashing alone.</p></div>
         <div><h3>Locked with your password</h3><p>The wallet file is locked with scrypt and AES-256, and locks itself when you step away.</p></div>` }),

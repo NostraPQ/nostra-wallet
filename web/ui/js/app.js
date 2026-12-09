@@ -4,7 +4,7 @@ import { $, $$, esc, eyes, icon, modal, nf, speed, toast, dropdowns } from './do
 import { ask, isUnlocked, lock, setAutoLock, setUnlocked, whenLocked } from './keys.js';
 import { idbGet } from './idb.js';
 import { DESKTOP, host, useAdapter } from './host.js';
-import { accountActs, accountName, forgetFaucet, go, isWatch, loadAccount, loadData, me, netName, network, node, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
+import { accountActs, accountName, forgetFaucet, go, here, isWatch, loadAccount, loadData, me, netChip, netName, netTag, network, node, onTest, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
 import { fileProblem } from '../../core/networks.js';
 import { MAX_ACCOUNTS, NAME_MAX, defaultName, nextIndex, cleanName, nameTaken } from '../../core/accounts.js';
 import { readLink } from '../../core/money.js';
@@ -20,7 +20,7 @@ grain();
 const NAV = [
 ['overview', 'Overview', 'home'], ['send', 'Send', 'send'], ['receive', 'Receive', 'recv'], ['history', 'History', 'hist'],
   ['grp', 'Protection'], ['security', 'Security', 'shield'],
-]; // Settings opens from the Wallets sheet's footer (design/wallet-flows.md); the rail keeps what people do with money
+]; // Settings opens from the Wallets sheet's footer; the rail keeps what people do with money
 const KEYS = NAV.filter(n => n[0] !== 'grp').map(n => n[0]);
 // The screens after unlocking load the first time they're opened, so the first screen needs only start.js.
 // A page left open across an update holds old file hashes, so a screen it hasn't loaded yet is refused.
@@ -50,12 +50,23 @@ const NMARK = '<svg class="ic" viewBox="0 0 700 700" aria-hidden="true"><path fi
 const GH = '<svg class="ic" viewBox="0 0 12 5" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M2 0h2v1h-2zM8 0h2v1h-2zM1 1h2v1h-2zM9 1h2v1h-2zM0 2h2v1h-2zM10 2h2v1h-2zM1 3h2v1h-2zM9 3h2v1h-2zM2 4h2v1h-2zM8 4h2v1h-2z"/></svg>';
 const ic = k => icon(k).replace('<svg ', '<svg class="ic" ');
 // The footer is one quiet line: every way out is in the rail (nostra.sh, Docs, GitHub, X) and the header (Explorer).
-const FOOT = `<footer class="appfoot slim"><div class="fb"><span class="fl">${NMARK}<b>Nostra</b> <i>wallet</i></span><p class="end">Testnet <svg class="nm" viewBox="0 0 700 700" role="img" aria-label="N"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg> has no value.</p></div><nav aria-label="Footer">${[
-  ['https://faucet.nostra.sh/', ic('in'), 'Faucet'], ['https://nostra.sh/miner.html', ic('pick'), 'Miner'], ['https://nostra.sh/coin.html', ic('chart'), '$NOSTRA'],
-].map(([h, i, t]) => `<a href="${h}" rel="noopener">${i}<span>${t}</span></a>`).join('')}</nav></footer>`;
+const foot = () => {
+  const n = here(), coin = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="N"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
+  // The line says what the coins here are: real on mainnet, without value everywhere else. The faucet link shows only where there is one.
+  const say = onTest() ? `${esc(n.label)} ${coin} has no value.` : `Mainnet ${coin} is real. A payment can’t be undone.`;
+  return `<footer class="appfoot slim" data-net="${n.id}"><div class="fb"><span class="fl">${NMARK}<b>Nostra</b> <i>wallet</i></span><p class="end${onTest() ? '' : ' real'}">${say}</p></div><nav aria-label="Footer">${[
+    ...(n.faucet ? [['https://faucet.nostra.sh/', ic('in'), 'Faucet']] : []), ['https://nostra.sh/miner.html', ic('pick'), 'Miner'], ['https://nostra.sh/coin.html', ic('chart'), '$NOSTRA'],
+  ].map(([h, i, t]) => `<a href="${h}" rel="noopener">${i}<span>${t}</span></a>`).join('')}</nav></footer>`;
+};
+// The explorer's links follow the network: its own explorer, or no link where it has none.
+const exTitle = () => `Every block and payment on the ${here().label.toLowerCase()}`;
+function explorerLinks() {
+  const at = here().explorer;
+  $$('#explore, #sitelinks a.xpl').forEach(a => { a.style.display = at ? '' : 'none'; if (at) { a.href = `${at}/`; a.title = exTitle(); } });
+}
 // The ways out to the rest of Nostra sit at the foot of the rail, just above the account box (founder, 7 Dec).
 wire('.rail-foot', el => { if ($('#sitelinks')) return;
-  const SITES = [['https://explorer.nostra.sh/', 'Explorer', 'Every block and payment on the testnet', ic('search'), 'phone'], ['https://nostra.sh', 'nostra.sh', 'The Nostra website', NMARK], ['https://docs.nostra.sh', 'Docs', 'Guides and how it works', ic('doc')], ['https://github.com/NostraPQ', 'GitHub', 'The open-source code', GH], ['https://x.com/NostraPQ', '@NostraPQ', 'Nostra on X', ic('x')]];
+  const SITES = [[`${here().explorer || 'https://explorer.nostra.sh'}/`, 'Explorer', exTitle(), ic('search'), 'phone xpl'], ['https://nostra.sh', 'nostra.sh', 'The Nostra website', NMARK], ['https://docs.nostra.sh', 'Docs', 'Guides and how it works', ic('doc')], ['https://github.com/NostraPQ', 'GitHub', 'The open-source code', GH], ['https://x.com/NostraPQ', '@NostraPQ', 'Nostra on X', ic('x')]];
   el.insertAdjacentHTML('beforebegin', `<nav id="sitelinks" class="sitelinks" aria-label="Nostra"><div class="grp">Nostra</div>${SITES.map(([h, t, d, i, c]) => `<a class="ext${c ? ` ${c}` : ''}" href="${h}" rel="noopener" title="${d}" aria-label="${t}">${i}<span>${t}</span></a>`).join('')}</nav>`); });
 
 // The side bar folds to a thin strip (desktop and tablet widths): the N, the screens as icons, the account as its
@@ -161,7 +172,7 @@ function hideRailTip() {
 }
 function closeAcctMenu() { if (sheetOpen()) closeSheet(); }
 // Explorer: a button in the header, next to the night switch (founder, 7 Dec).
-wire('#theme', el => { if (!$('#explore')) el.insertAdjacentHTML('beforebegin', `<a class="btn sm explore" id="explore" href="https://explorer.nostra.sh/" rel="noopener" title="Every block and payment on the testnet">${icon('search')}<span>Explorer</span></a>`); });
+wire('#theme', el => { if (!$('#explore')) el.insertAdjacentHTML('beforebegin', `<a class="btn sm explore" id="explore" href="${here().explorer || 'https://explorer.nostra.sh'}/" rel="noopener" title="${exTitle()}">${icon('search')}<span>Explorer</span></a>`); });
 wire('#tabbar', el => { el.innerHTML = TABS.map(([k, t, i]) => `<a href="#/${k}" data-k="${k}">${icon(i)}<span>${t}</span></a>`).join(''); });
 wire('#menubtn', el => { el.onclick = () => { const open = document.body.classList.toggle('navopen'); el.setAttribute('aria-expanded', String(open)); el.textContent = open ? 'Close' : 'Menu'; }; });
 const closeNav = () => { document.body.classList.remove('navopen'); wire('#menubtn', el => { el.setAttribute('aria-expanded', 'false'); el.textContent = 'Menu'; }); };
@@ -179,7 +190,7 @@ addEventListener('theme', () => { themeIcon(); current?.live?.().catch(() => {})
 themeIcon();
 
 let current = null, ends = [], drawn = 0;
-// State C of design/wallet-flows.md: a wallet is open (unlocked, or a watched address). Then start screens are plain pages.
+// A wallet is open (unlocked, or a watched address). Then start screens are plain pages.
 const inside = () => Boolean(state.vault) && (isUnlocked() || isWatch());
 
 // Cancel in an add-a-wallet page inside the app: back to the screen they were on, as if the flow was never opened.
@@ -216,7 +227,7 @@ function pick() {
   // A payment request link (#/pay/nostra:0x…?amount=…): kept, then Send fills itself in.
   if (raw === 'pay') { const link = readLink(decodeURIComponent(arg ?? '')); if (link) state.payLink = link; else setTimeout(() => toast('That payment link can’t be read, so nothing was filled in.', 'bad'), 600); location.replace('#/send'); return null; }
   const name = raw.split('?')[0];
-  // Inside the app (design/wallet-flows.md) start screens are plain pages: no stage, logo or picture.
+  // Inside the app start screens are plain pages: no stage, logo or picture.
   stagePlain(inside());
   // Adding a wallet: in the app it starts in the Wallets sheet; from Unlock it is the start stage, with a way back.
   if (raw === 'add') {
@@ -291,7 +302,7 @@ function shell() {
   wire('#lock', el => { el.hidden = !isUnlocked(); });
 }
 
-// Opening another wallet from the Wallets sheet, without leaving the screen (design/wallet-flows.md, view 3).
+// Opening another wallet from the Wallets sheet, without leaving the screen.
 // A wallet with keys: its password opens it in the key worker first, which replaces the open wallet's keys only once
 // the password is right, so a wrong one changes nothing. A watched address: the open wallet logs out first.
 // Either way the screen stays where it is and its numbers swap in place.
@@ -538,7 +549,7 @@ async function render() {
     ends.push(animate({ querySelectorAll: s => fresh.flatMap(c => [...(c.matches(s) ? [c] : []), ...c.querySelectorAll(s)]) }));
   } else {
     headEnd?.(); headEnd = null;
-    view.innerHTML = bare ? screen.html : inApp ? `<div class="page addflow">${screen.html}</div>${FOOT}` : `<div class="page">${screen.html}</div>${FOOT}`;
+    view.innerHTML = bare ? screen.html : inApp ? `<div class="page addflow">${screen.html}</div>${foot()}` : `<div class="page">${screen.html}</div>${foot()}`;
     view.scrollTop = 0; if ((here !== shown || bare) && document.scrollingElement) document.scrollingElement.scrollTop = 0; // a new screen starts at its top, on phones too
     eyes(view); dropdowns(view);
     headEnd = animate(view);
@@ -582,12 +593,22 @@ function netState(kind, text) {
   wire('#acct', b => { if (b.dataset.label) b.setAttribute('aria-label', `${b.dataset.label}. ${NET.say}`); });
   wire('#net', el => { el.className = `netstate ${kind}`; el.title = text; const t = el.querySelector('.txt'); if (t) t.textContent = text; });
   wire('#hstat', el => {
-    el.className = `hstat ${kind === 'up' ? 'live' : kind === 'down' ? 'down' : 'soon'}`; el.title = text; el.lastElementChild.textContent = netName() || 'Testnet';
+    el.className = `hstat ${kind === 'up' ? 'live' : kind === 'down' ? 'down' : 'soon'}${onTest() ? '' : ' real'}`; el.title = text; el.lastElementChild.textContent = netName() || here().label;
     // phones show only the dot, so the connection is said for screen readers too
     if (!el.querySelector('.sr')) el.firstElementChild.insertAdjacentHTML('afterend', '<span class="sr"></span>');
     el.querySelector('.sr').textContent = `${text}. `;
   });
-  wire('#nettag', tag => { tag.textContent = netName(); tag.hidden = !netName(); tag.classList.toggle('wait', netName() === 'Practice network'); tag.title = netName() === 'Practice network' ? 'A private practice network.' : (network().network?.name ?? ''); });
+  wire('#nettag', tag => {
+    const n = here(), name = netName();
+    tag.textContent = name; tag.hidden = !name; tag.classList.toggle('wait', name === 'Practice network'); tag.classList.toggle('real', Boolean(name) && !onTest());
+    tag.title = !name ? '' : name === 'Practice network' ? 'A private practice network.' : !onTest() ? 'The Nostra mainnet. N here is real.' : n.id === 'rehearsal' ? 'A network with the mainnet’s rules. Its N has no value.' : name === n.label ? `${n.title}. Its N has no value.` : '';
+  });
+  // What the page says about the network follows it: the footer's line and its faucet link, and the explorer's links.
+  $$('.appfoot').forEach(f => { if (f.dataset.net !== here().id) f.outerHTML = foot(); });
+  explorerLinks();
+  $$('.pnet').forEach(t => { t.outerHTML = netChip(); });
+  $$('.face .unit').forEach(u => { u.innerHTML = netTag(); });
+  wire('#netnote', p => { p.hidden = onTest(); });
 }
 // A clear notice when the node doesn't answer, or answers for another network, with a retry and a way to Settings.
 const nodeForm = el => el.querySelector('a[href="#/settings"]')?.addEventListener('click', () => {
@@ -610,7 +631,7 @@ function offline(error, wrong = null, behind = '') {
       el.hidden = false; return;
     }
     if (!error) { el.hidden = true; return; }
-    const where = DESKTOP ? (state.settings?.node ?? 'the saved address') : `${location.origin}/api`;
+    const where = DESKTOP ? (state.settings?.node ?? 'the saved address') : new URL(node.base, location.href).href;
     el.innerHTML = `<div><b>Can’t reach the node</b><span>Tried <span class="mono">${esc(where)}</span>. ${DESKTOP ? 'Start the node, or change its address in Settings.' : 'The website’s node isn’t answering. Try again in a moment.'}</span></div>
       <div class="row">${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
     el.querySelector('[data-retry]').onclick = () => check(); nodeForm(el);
@@ -677,7 +698,7 @@ function quietLock() { state.quietLock = true; try { lock(); } finally { state.q
 whenLocked(() => {
   if (state.quietLock) return;
   // Nothing of the open wallet stays on screen or within reach: a signed payment waiting for "Send", the Wallets
-  // list with its names and balances, any other dialog. (design/wallet-security-review.md, finding 2)
+  // list with its names and balances, any other dialog.
   for (const dlg of document.querySelectorAll('dialog[open]')) { try { dlg.close(); } catch { dlg.remove(); } }
   render();
 });

@@ -11,19 +11,44 @@
 //   node         the node a desktop wallet uses unless another is chosen ('' : none yet)
 //   port, api    where a node of this network listens on its own computer
 //   explorer     the block explorer, or '' when there is none
+//   web          the node API a web wallet asks when this network is picked ('' : this network can't be picked on the web)
 //   faucet       false: this wallet never shows or asks a faucet on this network, whatever the node offers
+//   final        confirmations (the payment's own block counted) after which this wallet calls a payment final
+//   season       true: the network pays node rewards from a season's pool, so the commands and words for it show
+//   cli          what a `nostra` command needs to join this network ('' : it is the one the command joins by itself)
 //   hidden       true: never offered or named as a choice, and refused if a node turns out to be on it
-const network = (id, name, title, label, kind, genesis, { blockSeconds = 60, port = 4300, api = 4310, node = '', explorer = '', faucet = false, hidden = false } = {}) =>
-  Object.freeze({ id, name, title, label, kind, genesis, blockSeconds, port, api, node, explorer, faucet, hidden });
+const network = (id, name, title, label, kind, genesis, { blockSeconds = 60, port = 4300, api = 4310, node = '', explorer = '', web = '', faucet = false, hidden = false, final = 7, season = false, cli = '' } = {}) =>
+  Object.freeze({ id, name, title, label, kind, genesis, blockSeconds, port, api, node, explorer, web, faucet, hidden, final, season, cli });
+
+// Mainnet's number of confirmations for a final payment (founder's decision L6, 9 December 2026).
+const MAIN_FINAL = 100;
+// Where each network's node API lives for the web wallet (head, L22, 9 December 2026). The mainnet's is on the
+// explorer's host from the start; the testnet's moves to its own host. Each is one line to change, together with the
+// wallet site's connect-src. Until a person picks a network, the web wallet
+// keeps asking its own site's /api, as it does today.
+const TESTNET_API = 'https://testnet.nostra.sh/api';
+const MAINNET_API = 'https://explorer.nostra.sh/api';
+// The rehearsal's public API. Not used by this wallet (the rehearsal can't be picked on the web); a local test build
+// points at it.
+export const REHEARSAL_API = 'https://explorer.nostra.sh/rehearsal/api';
+// The explorers (head, L22). The mainnet's is explorer.nostra.sh. The testnet's moves to testnet.nostra.sh at the
+// mainnet start, with the same paths: then this is the one line to change.
+const TESTNET_EXPLORER = 'https://explorer.nostra.sh';
+const MAINNET_EXPLORER = 'https://explorer.nostra.sh';
+// The node a desktop wallet uses for mainnet: not decided yet, so none.
+const MAINNET_NODE = '';
 
 export const NETWORKS = Object.freeze({
   testnet: network('testnet', 'nostra-testnet-1', 'Nostra testnet', 'Testnet', 'test', '881fecc45740a67df2500d23f90f1b94585047bb95a993954d31859586539826',
-    { node: 'https://nostra.sh', explorer: 'https://explorer.nostra.sh', faucet: true }),
-  // Mainnet has no first block yet, so it has no genesis id here and the wallet signs nothing for it.
-  mainnet: network('mainnet', 'nostra-mainnet-1', 'Nostra', 'Mainnet', 'main', null, { port: 4200, api: 4210, hidden: true }),
-  // A private network with mainnet's rules, for trying them out. Nothing on it is mainnet.
-  rehearsal: network('rehearsal', 'nostra-rehearsal-1', 'Nostra mainnet rehearsal', 'Practice network', 'practice', 'c2e321c303c8ffa0ebeb9539a855f67def14fde65313b4d770e1f2465c9f3877', { port: 4250, api: 4260 }),
-  local: network('local', 'nostra-local', 'Nostra on this computer', 'Practice network', 'practice', 'ee08267e8e2ef29ee71f6d68151425989080a19cba4d1ee6b241c5c271e30897', { blockSeconds: 5, faucet: true }),
+    { node: 'https://nostra.sh', explorer: TESTNET_EXPLORER, web: TESTNET_API, faucet: true, season: true }),
+  // Mainnet: real N, no faucet, no season, and a payment is final at 100 confirmations.
+  // It has no first block yet, so it has no genesis id here and the wallet signs nothing for it. It opens with
+  // that id and a node address, and with nothing else: every other difference is already in this entry.
+  mainnet: network('mainnet', 'nostra-mainnet-1', 'Nostra', 'Mainnet', 'main', null, { port: 4200, api: 4210, node: MAINNET_NODE, explorer: MAINNET_EXPLORER, web: MAINNET_API, hidden: true, final: MAIN_FINAL }),
+  // A network with mainnet's rules and coins without value, for trying those rules out. Nothing on it is mainnet.
+  // The wallet behaves on it as on mainnet (no faucet, no season, final at 100) and says that its coins are test coins.
+  rehearsal: network('rehearsal', 'nostra-rehearsal-1', 'Nostra mainnet rehearsal', 'Rehearsal', 'test', 'af15e895acec8e28cd2e50bbeb7d5a036d668eba87723c2b601eb82780aea7cf', { port: 4250, api: 4260, final: MAIN_FINAL, cli: '--network rehearsal' }),
+  local: network('local', 'nostra-local', 'Nostra on this computer', 'Practice network', 'practice', 'ee08267e8e2ef29ee71f6d68151425989080a19cba4d1ee6b241c5c271e30897', { blockSeconds: 5, faucet: true, cli: '--network local' }),
   instant: network('instant', 'nostra-instant', 'Nostra test', 'Practice network', 'practice', '4fa3727820a2d9d33460d1aa539b49c0851e08ec191514cbe627cbcb63c2734c', { faucet: true }),
 });
 
@@ -32,8 +57,18 @@ export const DEFAULT_NETWORK = 'testnet';
 export const NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
 
 export const networkNamed = name => Object.values(NETWORKS).find(n => n.name === name) ?? null;
-// The networks a person may be offered to choose from.
-export const offered = () => Object.values(NETWORKS).filter(n => !n.hidden && n.kind !== 'practice');
+// The networks a person may be offered to choose from: open ones with a node of their own.
+export const offered = () => Object.values(NETWORKS).filter(n => !n.hidden && n.kind !== 'practice' && n.genesis && n.node);
+// The networks the web wallet can be switched between: open ones with a web API. The choice shows only with two or more.
+export const webChoices = () => Object.values(NETWORKS).filter(n => !n.hidden && n.genesis && n.web);
+// The API a web wallet asks: the picked network's, when it can be picked; otherwise its own site's /api, as before.
+export const webApi = picked => webChoices().find(n => n.id === picked)?.web || '/api';
+// Real coins or not. Only a network on the list with kind 'main' has real N; anything else is said to be a test.
+export const realCoins = net => net?.kind === 'main';
+// Confirmations for a final payment on this network. Before the network is known, the default network's.
+export const finalAt = net => net?.final ?? NETWORKS[DEFAULT_NETWORK].final;
+// What the coins are called in a sentence: "N" on mainnet, "testnet N" or "rehearsal N" where they have no value.
+export const coinWord = net => (realCoins(net) ? 'N' : net?.id === 'rehearsal' ? 'rehearsal N' : net?.kind === 'practice' ? 'practice N' : 'testnet N');
 export const hasFaucet = (net, features) => Boolean(net?.faucet && features?.faucet);
 // What to call a network that may not be on the list, safely: its title, else its name if that is a plain one.
 export const titleOf = name => networkNamed(name)?.title ?? (typeof name === 'string' && NAME.test(name) ? `“${name}”` : 'an unknown network');

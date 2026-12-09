@@ -2,7 +2,7 @@
 import { coins } from '../../core/money.js';
 import { cleanAccounts } from '../../core/accounts.js';
 import { cleanBook } from '../../core/book.js';
-import { DEFAULT_NETWORK, NETWORKS, fileNetwork, fileProblem, hasFaucet, readNetwork, signingNetwork } from '../../core/networks.js';
+import { DEFAULT_NETWORK, NETWORKS, coinWord, fileNetwork, fileProblem, finalAt, hasFaucet, readNetwork, realCoins, signingNetwork } from '../../core/networks.js';
 import { esc, icon } from './dom.js';
 import { band } from './scene.js';
 import { host, node } from './host.js';
@@ -92,9 +92,23 @@ export const faucetHere = () => hasFaucet(network().network, node.features);
 export const explorerAt = path => { const at = network().network?.explorer; return at ? `${at}/${path}` : ''; };
 // Amounts show the number and the Nostra mark as the coin sign. The coin's unit is N, and the mark is read out as "N". On a test network a small tag says so.
 export const NM = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="N"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
-export const onTest = () => network().network?.kind !== 'main';
-export const testTag = () => onTest() ? '<span class="tag nt">Testnet</span>' : '';
-export const testCoins = () => 'coins';
+// The network the page speaks about: the node's, when it is one this wallet works with; until then this wallet's own.
+export const here = () => { const read = network(); return read.network && !read.problem ? read.network : NETWORKS[DEFAULT_NETWORK]; };
+// Real N only on mainnet. Everywhere else amounts carry a small tag with the network's name, so no test coin reads as real.
+export const onTest = () => !realCoins(here());
+export const testTag = () => onTest() ? `<span class="tag nt">${esc(here().label)}</span>` : '';
+// The network's name beside every screen's title: the same address has a balance of its own on each network
+// (quality, L3). The app shell keeps it current when the node's answer arrives (app.js: netState).
+export const netChip = () => `<span class="tag pnet${onTest() ? '' : ' real'}" title="${onTest() ? `${esc(here().title)}. Its N has no value.` : 'The Nostra mainnet. N here is real.'}">${esc(here().label)}</span>`;
+// The network's name beside the balance: the test tag, or "Mainnet" where N is real.
+export const netTag = () => testTag() || '<span class="tag mn">Mainnet</span>';
+// "N" on mainnet, "testnet N" or "rehearsal N" where the coins have no value.
+export const coinName = () => coinWord(here());
+// Confirmations for a final payment here (7 on the testnet, 100 on mainnet and its rehearsal).
+// Never fewer than the node itself asks for (its `settled.usual`), so a node that waits longer is followed.
+export const finalHere = () => { const n = Number(state.network?.settled?.usual); return Math.max(finalAt(here()), Number.isInteger(n) && n > 0 && n <= 1000 ? n : 0); };
+// Whether this network has a season with node rewards (the testnet's Season 1). Never on mainnet.
+export const seasonHere = () => Boolean(here().season);
 export const amount = (units, digits = 8) => `<span class="amt">${coins(units, digits)}${NM}</span>`;
 export { host, node };
 
@@ -128,8 +142,8 @@ export function hero({ la, en, lead = '', art = '', alt = '', extra = '' }) {
 
 // The top of each screen inside the app: an English title, its Latin name, one line, and buttons.
 export function page({ title, la = '', sub = '', acts = '', back = '', art = '', alt = '', hero = '' }) {
-  if (art) return band({ art, alt, title, la, sub, acts, back, hero });
-  return `${back ? `<a class="back" href="${esc(String(back[0]).startsWith('#/') ? back[0] : '#/overview')}">${icon('back')} ${esc(back[1])}</a>` : ''}<header class="ph"><div><h1>${title}${la ? `<span class="la">${la}</span>` : ''}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</header>`;
+  if (art) return band({ art, alt, title: `${title}${netChip()}`, la, sub, acts, back, hero });
+  return `${back ? `<a class="back" href="${esc(String(back[0]).startsWith('#/') ? back[0] : '#/overview')}">${icon('back')} ${esc(back[1])}</a>` : ''}<header class="ph"><div><h1>${title}${netChip()}${la ? `<span class="la">${la}</span>` : ''}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</header>`;
 }
 
 // An empty state: a small engraved picture, a line, and what to do next.

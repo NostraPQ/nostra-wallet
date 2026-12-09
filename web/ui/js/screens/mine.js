@@ -2,7 +2,7 @@
 import { addressProblem, coins } from '../../../core/money.js';
 import { line } from '../charts.js';
 import { $, $$, copyBtn, esc, icon, nf, secs, speed, toast, when } from '../dom.js';
-import { emptyState, host, loadAccount, me, node, page, state, NM, amount, testTag } from '../state.js';
+import { emptyState, here, host, loadAccount, me, node, page, state, NM, amount, testTag } from '../state.js';
 import { timeToBlock } from '../../../core/minerule.js';
 import { arm, disarm, ruleState } from '../minerule.js';
 
@@ -70,7 +70,7 @@ export function mine() {
     async run(onEnd) {
       s = await m.state();
       $('#t').max = s.cores; $('#t').value = s.on ? s.threads : Math.min(s.cores, state.settings?.threads || s.threads || Math.max(1, Math.floor(s.cores / 2))); threadsLabel();
-      $('#methods').innerHTML = s.algorithms.map(a => `<label class="method" aria-disabled="${!a.ready}"><input type="radio" name="method" value="${esc(a.id)}" data-ready="${a.ready === true}" ${a.id === s.algorithm ? 'checked' : ''} ${a.ready ? '' : 'disabled'}><span><b>${esc(a.title)}</b> <span class="tag ${a.ready ? 'ok' : 'wait'}" style="margin-left:4px">${esc(a.network)}${a.ready ? '' : ' · later'}</span><br><span class="sub" style="font-size:12px">${esc(a.note)}</span></span></label>`).join('');
+      $('#methods').innerHTML = s.algorithms.map(a => `<label class="method" aria-disabled="${!a.ready}"><input type="radio" name="method" value="${esc(a.id)}" data-ready="${a.ready === true}" ${a.id === s.algorithm ? 'checked' : ''} ${a.ready ? '' : 'disabled'}><span><b>${esc(a.title)}</b> <span class="tag ${a.ready ? 'ok' : 'wait'}" style="margin-left:4px">${a.ready ? esc(here().label) : 'Later'}</span><br><span class="sub" style="font-size:12px">${a.ready ? `The mining method on the ${esc(here().label.toLowerCase())}.` : esc(a.note)}</span></span></label>`).join('');
       $('#t').oninput = threadsLabel;
       $('#when').onchange = async e => {
         state.settings = await host.saveSettings({ ...state.settings, mineWhen: e.target.value });

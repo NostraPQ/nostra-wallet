@@ -210,6 +210,15 @@ svg.ln{position:absolute!important;left:0;top:0;z-index:-1;display:block;width:a
 .brand .hstat::before,.brand .hstat::after{content:none}
 .brand .hstat.down,.brand .hstat.soon{background:#E4E2EB!important;color:#5D5868}
 :root[data-night] .brand .hstat{background:#2A2442!important;color:#DCD4FA}
+/* Mainnet reads differently from every test network: a solid label, where the test ones are pale. */
+.brand .hstat.live.real{background:#54468C!important;color:#fff}
+:root[data-night] .brand .hstat.live.real{background:#BEB2E8!important;color:#1E1833}
+.tag.real{--face:#54468C;background:#54468C;color:#fff!important}
+/* The network beside each screen's title: small, on the title's middle, never on a line of its own unless it must. */
+h1 .tag.pnet{vertical-align:middle;margin:0 0 0 14px;position:relative;top:-.12em;white-space:nowrap}
+.netnote{margin:14px 2px 0;font:400 13px/1.45 var(--ui);color:var(--soft)}.netnote b{color:var(--head);font-weight:600}
+:root[data-night] .tag.real{--face:#BEB2E8;background:#BEB2E8;color:#1E1833!important}
+.appfoot.slim .end.real{color:var(--head);font-weight:500}
 :root[data-night] .brand .hstat.down,:root[data-night] .brand .hstat.soon{background:#26232D!important;color:#CFCAD8}
 @media (max-width:420px){.brand .hstat{width:22px;padding:0;justify-content:center}}
 
@@ -1302,7 +1311,7 @@ button.acct-chip{border:0;font:inherit;color:inherit;text-align:left;cursor:poin
 .acct-chip.pick:focus-visible{outline:none;--edge:var(--v4);box-shadow:inset 0 0 0 2px var(--v4)}
 .acct-chip.pick:focus-visible>.ln .e{stroke-width:2px}
 @media (prefers-reduced-motion:reduce){.acct-chip.pick>svg:last-child{transition:none}}
-/* -- 9. The Wallets sheet (design/wallet-flows.md): a centred panel on wide screens, a bottom sheet on phones -- */
+/* -- 9. The Wallets sheet: a centred panel on wide screens, a bottom sheet on phones -- */
 .wsheet{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(440px,calc(100vw - 32px));height:fit-content;max-height:min(700px,calc(100dvh - 48px));padding:0;border:0;border-radius:18px;background:var(--paper);color:var(--text);box-shadow:0 0 0 1px var(--hair2),0 30px 80px -24px #1e18336b,0 8px 24px -10px #1e183333;overflow:hidden;flex-direction:column}
 .wsheet[open]{display:flex;animation:wsIn .2s cubic-bezier(.2,.9,.25,1)}
 .wsheet::backdrop{background:#1e18334d;animation:wsFade .2s ease-out}
@@ -1576,6 +1585,13 @@ button.ws-row.ws-way{grid-template-columns:40px minmax(0,1fr) 14px;min-height:66
 .stones i{height:14px;border-radius:3px;border:1px solid var(--hair);background:transparent;transition:background .5s ease,border-color .5s ease}
 .stones i.on{background:var(--v4);border-color:var(--v4);animation:stone-in .5s ease both}
 .stones i.on:nth-child(7){background:var(--good);border-color:var(--good)}
+/* Mainnet: a hundred confirmations make a wall of four courses. Only the newest stone moves in. */
+.stones.wall{grid-template-columns:repeat(25,minmax(0,1fr));gap:3px;max-width:440px}
+.stones.wall i{height:10px;border-radius:2px}
+.stones.wall i.on{animation:none}.stones.wall i.on.new{animation:stone-in .5s ease both}
+.stones.wall i.on:nth-child(7){background:var(--v4);border-color:var(--v4)}
+.stones.wall i.on:last-child{background:var(--good);border-color:var(--good)}
+.stones.wall:has(i.on:last-child) i.on{background:var(--good);border-color:var(--good)}
 @keyframes stone-in{from{transform:translateY(-5px);opacity:.2}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.stones i,.stones i.on{animation:none;transition:none}}
 .tx-say{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin:12px 0 0;font-size:14.5px}

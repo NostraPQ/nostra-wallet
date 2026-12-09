@@ -11,7 +11,7 @@
   const end = () => { if (done) return; done = true; root.classList.remove("n-loading"); box.remove(); };
   // The hand-off at the end of the glide: the N lying on the logo fades out over a few frames (opacity only, on the
   // compositor) while the logo is already shown under it, so nothing blinks between the loader and the screen.
-  const handoff = () => {
+  const passToPage = () => {
     if (done) return; done = true; box.style.display = "block"; root.classList.remove("n-loading");
     const a = box.animate({ opacity: [1, 0] }, { duration: 160, easing: "ease-out", fill: "forwards" });
     a.onfinish = () => box.remove(); setTimeout(() => box.remove(), 600);
@@ -60,14 +60,14 @@
       const logo = mark(), first = document.querySelector(cfg.first);
       if (!logo) return fade(200);
       const r = logo.getBoundingClientRect(), o = { duration: Math.max(450, ALL - (performance.now() - began)), easing: IOS };
-      setTimeout(handoff, o.duration + 150);
+      setTimeout(passToPage, o.duration + 150);
       const to = `translate(${r.left - x}px,${r.top - y}px) scale(${r.width / size})`;
       const look = getComputedStyle(logo);
       $(".low").style.color = look.color; // the N below the tide wears the logo's own ink and weight, by day or night
       for (const n of box.querySelectorAll(".n")) { Object.assign(n.lastChild.style, { stroke: look.stroke == "none" ? "none" : "currentColor", strokeWidth: look.strokeWidth }); move(n, "none", to, o); }
       slide(".up", 0, -go, o); slide(".low", 0, -go, o);
       logo.animate({ opacity: [0, 1] }, { delay: o.duration - 160, duration: 160, fill: "forwards" });
-      move(first, "translateY(72px)", "none", { ...o, fill: "none" }).onfinish = handoff;
+      move(first, "translateY(72px)", "none", { ...o, fill: "none" }).onfinish = passToPage;
     };
     setTimeout(() => when(glide), FORM);
   });

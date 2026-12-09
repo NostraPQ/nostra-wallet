@@ -121,7 +121,7 @@ function rays() {
 // The screens before the wallet opens: a stone panel with the words and the form, and the scene beside it.
 // close: the picture is a big close-up, cropped off the left and bottom. meta: a quiet row along the bottom of the picture.
 // Inside the app (a wallet is open), the start screens are plain pages: a Cancel link, the heading, the form.
-// No stage, logo, picture or feature columns (design/wallet-flows.md, rule 1). app.js sets this before each screen.
+// No stage, logo, picture or feature columns (the app's first rule). app.js sets this before each screen.
 // The start screens' own theme switch: the app's switch sits in the shell, which is hidden before a wallet is open.
 const themeIcon = () => icon(effectiveTheme() === 'dark' ? 'sun' : 'moon');
 addEventListener('click', e => { if (e.target.closest?.('.stagetheme')) setTheme(effectiveTheme() === 'dark' ? 'light' : 'dark'); });
