@@ -2,6 +2,7 @@
 import { coins } from '../../core/money.js';
 import { cleanAccounts } from '../../core/accounts.js';
 import { cleanBook } from '../../core/book.js';
+import { DEFAULT_NETWORK, NETWORKS, fileNetwork, fileProblem, hasFaucet, readNetwork, signingNetwork } from '../../core/networks.js';
 import { esc, icon } from './dom.js';
 import { band } from './scene.js';
 import { host, node } from './host.js';
@@ -19,8 +20,8 @@ export const state = {
   active: 0, // the account in use
   book: [], // the address book: [{ name, address }]
   labels: {}, // payment id → the owner's label
-  seen: '', // the network this wallet last used, to notice a node on another network
-  wrongNet: '', // set when the node is on a different network
+  seen: '', // the network an older wallet file was first used on, from before files named their network
+  wrongNet: '', // why nothing is signed or sent here: the node or the wallet file is on another network ('' : all fine)
   payLink: null, // a payment request waiting to fill in Send
   wallets: { current: '', list: [] }, // every wallet in this browser: [{ id, name, kind, address }]
   adding: false, // set while a wallet is being added next to the others
@@ -54,22 +55,44 @@ export async function reopen() {
 
 // The small files kept next to the wallet: account names, the address book, labels and the network last seen.
 export async function loadData() {
-  const [acc, book, labels, network] = await Promise.all(['accounts', 'book', 'labels', 'network'].map(n => host.data(n).catch(() => null)));
+  const [acc, book, labels, seen] = await Promise.all(['accounts', 'book', 'labels', 'network'].map(n => host.data(n).catch(() => null)));
   const main = state.vault?.address ?? '';
   const mine = acc?.main === main;
   state.accounts = main && !isWatch() ? cleanAccounts(mine ? acc.list : [], main) : [];
   state.active = mine && state.accounts.some(a => a.index === acc.active) ? acc.active : 0;
   state.book = cleanBook(book);
   state.labels = labels && typeof labels === 'object' ? labels : {};
-  state.seen = typeof network === 'string' ? network : '';
+  state.seen = typeof seen === 'string' ? seen : '';
+  // A wallet file from before files named their network gets its network written in now (see core/networks.js).
+  // The line sits outside the lock, so no password is needed and the locked part stays byte for byte the same.
+  if (state.vault && !state.vault.network) {
+    state.vault = { ...state.vault, network: fileNetwork(state.vault, state.seen) };
+    host.saveVault(state.vault).catch(() => {}); // kept in memory either way; the next start tries again
+  }
 }
 export const saveAccounts = () => host.saveData('accounts', { main: state.vault.address, list: state.accounts, active: state.active });
 export const saveBook = () => host.saveData('book', state.book);
 export const saveLabels = () => host.saveData('labels', state.labels);
-export const net = () => ({ name: state.status?.network ?? '' });
+// What the wallet makes of the node's network: { network, problem, text } (core/networks.js).
+export const network = () => readNetwork(state.status);
+// The network to sign for: the wallet file's own, with this wallet's name and first block for it. Throws, with
+// words for the person, when the node is on another network. The node never chooses what is signed.
+export const net = () => signingNetwork(state.vault, state.status, state.seen);
+// The network a new wallet file is made for: the one the node is on, or this wallet's own while there is no answer.
+export function homeNetwork() {
+  const read = network();
+  if (read.problem === 'none') return NETWORKS[DEFAULT_NETWORK].name;
+  if (read.problem) throw new Error(`${read.text} A wallet can’t be made or opened on it.`);
+  return read.network.name;
+}
+// Why a wallet file from outside can't be opened here, or ''. A file without a network line is a testnet file.
+export const importProblem = file => fileProblem(file, network().network);
+export const faucetHere = () => hasFaucet(network().network, node.features);
+// The block explorer's page for `path` on this network, or '' when the network has none.
+export const explorerAt = path => { const at = network().network?.explorer; return at ? `${at}/${path}` : ''; };
 // Amounts show the number and the Nostra mark as the coin sign. On a test network a small tag says so.
 export const NM = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="Nostra coins"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
-export const onTest = () => !(state.status?.network ?? '').includes('main');
+export const onTest = () => network().network?.kind !== 'main';
 export const testTag = () => onTest() ? '<span class="tag nt">Testnet</span>' : '';
 export const testCoins = () => 'coins';
 export const amount = (units, digits = 8) => `<span class="amt">${coins(units, digits)}${NM}</span>`;
@@ -126,7 +149,8 @@ export function tryAgain(el, { title = '', text, again, label = 'Try again' }) {
   b.onclick = async () => { b.disabled = true; b.textContent = 'Trying…'; try { await again(); } catch { /* the caller shows what went wrong */ } finally { if (b.isConnected) { b.disabled = false; b.textContent = label; } } };
 }
 export const loading = (text = 'Loading…') => `<p class="loading"><span class="spin"></span> ${text}</p>`;
-export const netName = () => { const n = state.status?.network ?? ''; return n.includes('main') ? 'Mainnet' : n.includes('local') || n.includes('instant') ? 'Practice network' : n ? 'Testnet' : ''; };
+// The network's short name for the page. A network this version doesn't work with is not named.
+export const netName = () => { const read = network(); return read.problem === 'none' ? '' : read.network && !read.network.hidden ? read.network.label : 'Another network'; };
 
 export const needs = (text = 'Needs chain support') => `<span class="tag need">${text}</span>`;
 export const dirIcon = out => `<span class="dir ${out ? 'out' : 'in'}">${icon(out ? 'out' : 'in')}</span>`;

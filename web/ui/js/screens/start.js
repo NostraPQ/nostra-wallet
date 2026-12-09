@@ -7,7 +7,7 @@ import { MIN_PASSWORD, passwordProblem } from '../../../core/password.js';
 import { cut } from '../../../core/money.js';
 import { $, $$, copyText, download, esc, eyes, icon, modal, nf, onSubmit, popList, toast } from '../dom.js';
 import { ask, isUnlocked, setUnlocked } from '../keys.js';
-import { accountActs, go, host, loadData, netName, node, reopen, shownAccounts, state, thisWallet } from '../state.js';
+import { accountActs, go, homeNetwork, host, importProblem, loadData, netName, node, reopen, shownAccounts, state, thisWallet } from '../state.js';
 import { lock } from '../keys.js';
 import { sigil } from '../sigil.js';
 import { addressProblem } from '../../../core/money.js';
@@ -109,8 +109,8 @@ export function welcome() {
     // Start the key worker once the screen is up and the page is quiet, so a new wallet's words appear at once.
     // On a slow link it waits for the page (and its pictures) to finish loading first, so it never competes with them.
     run() { const warm = () => setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => ask('ready').catch(() => {})), 1200); if (document.readyState === 'complete') warm(); else addEventListener('load', warm, { once: true }); },
-    html: stage({ art: 'forum', alt: 'An engraved Roman forum with the Nostra N', tag: TAG(), site: true, la: back ? 'Arca nova' : 'Salve', en: back ? 'Add another wallet' : `Your wallet, ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}`,
-      lead: back ? `It sits next to your other wallets ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}, with its own 24 words and its own password.` : 'Every payment is signed twice, with two kinds of post-quantum maths. Your keys never leave this device.',
+    html: stage({ art: 'forum', alt: 'An engraved Roman forum with the Nostra N', tag: TAG(), site: true, la: back ? 'Arca nova' : 'Salve', en: back ? 'Add another wallet' : `The post-quantum wallet, ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}`,
+      lead: back ? `It sits next to your other wallets ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}, with its own 24 words and its own password.` : 'Every payment carries two signatures, <span style="white-space:nowrap">ML-DSA-65</span> and <span style="white-space:nowrap">SLH-DSA</span>. Your keys never leave this device.',
       // Adding next to an open wallet: the four ways in, as tiles, inside the app (founder, 7 Dec).
       body: back ? `<p class="sub fine addback"><a class="more" href="#/back">${icon('back')} Back to ${esc(back.name)}</a></p><nav class="addways" aria-label="Ways to add a wallet">${[
         ['create', 'plus', 'Make a new wallet', 'New 24 words and a password'], ['restore', 'key', 'Restore from 24 words', 'Bring back a wallet you already have'],
@@ -176,7 +176,7 @@ export function create() {
       box.innerHTML = `${progress()}<div class="step"><h2>Choose a password</h2><p class="sub" style="margin:8px 0 18px">It locks the wallet on this ${host.kind === 'desktop' ? 'computer' : 'browser'}. The 24 words still work without it.</p>
         <form id="f">${passwordFields()}<p class="say" role="status"></p><div class="row gap"><button class="btn main">Make my wallet</button></div></form>${keyLine()}</div>`;
       const read = wirePassword($('#f'));
-      onSubmit($('#f'), 'Locking your wallet…', async () => { const password = read(); await prep; const made = await ask('create', { password }); done = true; await opened(made); });
+      onSubmit($('#f'), 'Locking your wallet…', async () => { const password = read(); await prep; const made = await ask('create', { password, network: homeNetwork() }); done = true; await opened(made); });
     }
     // a new step: move focus to its heading, so screen readers and keyboards start at the top of it
     if (step !== shownStep) { if (shownStep >= 0 || step > 0) { const h = box.querySelector('.step h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); h.scrollIntoView({ block: 'nearest' }); } } shownStep = step; }
@@ -222,7 +222,7 @@ export function restore() {
         const { checkPhrase } = await wordTools();
         const problem = checkPhrase(f.phrase.value); if (problem) throw new Error(problem);
         const generation = Number(f.generation.value) || 0;
-        const result = await ask('restore', { phrase: f.phrase.value, password: read(), generation });
+        const result = await ask('restore', { phrase: f.phrase.value, password: read(), generation, network: homeNetwork() });
         // The key generation must be the one the chain has, or the keys made here can't sign for this address.
         // If the node can't be asked, the number typed is used as it is.
         const onChain = await node.account(result.address).then(a => Number(a?.generation ?? 0), () => null);
@@ -257,10 +257,12 @@ export function importOld() {
         // A file saved by this wallet ("Save a copy") is already locked the current way: open it with its password,
         // as unlocking does, and keep it exactly as it is. Only a file with lighter lock settings is locked again.
         if (backup?.type === 'nostra-wallet') {
+          // A file made for another network isn't opened here at all: the password isn't even tried.
+          const wrong = importProblem(backup); if (wrong) throw new Error(wrong);
           const { vault: again, ...opened1 } = await ask('open', { vault: backup, password: f.old.value, reseal: true });
           return opened({ ...opened1, vault: again ?? backup });
         }
-        await opened(await ask('importOld', { backup, password: f.old.value }));
+        await opened(await ask('importOld', { backup, password: f.old.value, network: homeNetwork() }));
       });
     },
   };
@@ -277,7 +279,7 @@ export function watch() {
     run() {
       onSubmit($('#f'), 'Saving…', async () => {
         const a = $('#f').a.value.trim(), problem = addressProblem(a); if (problem) throw new Error(problem);
-        const vault = { type: 'nostra-watch', version: 1, address: a, made: Date.now() };
+        const vault = { type: 'nostra-watch', version: 1, address: a, network: homeNetwork(), made: Date.now() };
         await host.addWallet(vault);
         // the open wallet logs out first, quietly: only the watched address is open after this
         if (isUnlocked()) { state.quietLock = true; try { lock(); } finally { state.quietLock = false; } }
@@ -295,6 +297,9 @@ export function watch() {
 // saved it opens a Nostra list of them, with "Add a wallet" as the last quiet row; with one it is a plain label.
 // Accounts aren't chosen here: the wallet opens on the account used last, and accounts switch inside the app.
 const many = () => host.multi && state.wallets.list.length > 1;
+// A name for the browser's password manager to file this wallet's password under. Without one, iPhone Safari stops
+// after every unlock to ask for a "user name". Nobody sees or types in it.
+const who = () => { const w = thisWallet(), a = w?.address ?? state.vault.address; return `<input type="text" name="username" autocomplete="username" value="${esc(`${w?.name ?? 'Nostra wallet'} ${cut(a, 8, 6)}`)}" readonly tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;pointer-events:none">`; };
 function chip() {
   const w = thisWallet(), a = w?.address ?? state.vault.address, name = w?.name ?? 'Your wallet';
   const inner = `${sigil(a, 32)}<span class="chiptx"><b class="chipname">${esc(name)}</b><span class="mono" title="${esc(a)}">${esc(cut(a, 8, 6))}</span></span>`;
@@ -327,14 +332,14 @@ export function unlock() {
     bare: true,
     html: stage({ art: 'temple-hi', close: true, gear: true, alt: 'An engraved temple with two locks on its door', tag: TAG(), la: 'Salve iterum',
       meta: `<span id="netmeta"><i class="dot"></i>${netLine()}</span><span>ML-DSA-65 + SLH-DSA-SHA2-128s</span>`, en: 'Welcome back.',
-      body: `${chip()}<form id="f"><label for="pw">Password</label><input id="pw" type="password" name="p" autocomplete="current-password" required autofocus enterkeyhint="go"><p class="say" role="status"></p><div class="row gap"><button class="btn main">Unlock</button><a class="btn to-settings" href="#/settings">Settings</a></div></form>
+      body: `${chip()}<form id="f">${who()}<label for="pw">Password</label><input id="pw" type="password" name="p" autocomplete="current-password" required autofocus enterkeyhint="go"><p class="say" role="status"></p><div class="row gap"><button class="btn main">Unlock</button><a class="btn to-settings" href="#/settings">Settings</a></div></form>
         <p class="sub fine forgot">Forgot the password? <button class="more" id="other" type="button">Restore from your 24 words</button></p>` }),
     run(onEnd) {
       // The node is asked every few seconds even while locked; this keeps the quiet status row current.
       const t = setInterval(() => { const n = $('#netmeta'); if (n) { n.lastChild.textContent = netLine(); n.classList.toggle('off', !state.online); } }, 1500);
       onEnd?.(() => clearInterval(t));
       onSubmit($('#f'), 'Unlocking…', async () => {
-        try { state.info = await ask('open', { vault: state.vault, password: $('#f').p.value, account: state.active }); }
+        try { state.info = await ask('open', { vault: state.vault, password: $('#f').p.value, account: state.active, seen: state.seen }); }
         catch (e) { $('#f')?.p.select(); throw e; } // a wrong password is selected, ready to type over
         state.active = state.info.account ?? 0;
         setUnlocked();

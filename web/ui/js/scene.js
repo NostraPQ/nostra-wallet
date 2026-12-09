@@ -4,6 +4,7 @@
 // Everything stops when the window is hidden and stays still for people who ask for reduced motion.
 import { esc, icon } from './dom.js';
 import { sigil } from './sigil.js';
+import { effectiveTheme, setTheme } from './theme.js';
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 export const MARK = '<svg class="mk" viewBox="0 0 700 700" aria-hidden="true"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
@@ -19,11 +20,12 @@ export const pic = (name, { alt = '', cls = '', style = '', sizes = '100vw', eag
 export function grain() {
   if (document.querySelector('.grain')) return;
   const sheet = document.createElement('canvas'), g = sheet.getContext('2d'); sheet.width = sheet.height = 160;
-  const d = g.createImageData(160, 160);
-  for (let k = 0; k < 160 * 160; k++) { const r = Math.random(); d.data.set([84, 70, 140, r > 0.5 ? (r - 0.5) * 2 * 18 : 0], k * 4); }
-  g.putImageData(d, 0, 0);
+  const d = g.createImageData(160, 160), noise = Array.from({ length: 160 * 160 }, () => Math.random());
+  // Two sheets of the same noise: the day one, and a lighter one for night. The night strength is drawn in, not set
+  // with an opacity on the layer: iPhone Safari kept the wrong colour on its own bars under a see-through full-screen layer.
+  const draw = strength => { noise.forEach((r, k) => d.data.set([84, 70, 140, r > 0.5 ? (r - 0.5) * 2 * 18 * strength : 0], k * 4)); g.putImageData(d, 0, 0); return `url(${sheet.toDataURL()})`; };
   const n = document.createElement('div'); n.className = 'grain'; n.setAttribute('aria-hidden', 'true');
-  n.style.backgroundImage = `url(${sheet.toDataURL()})`;
+  n.style.setProperty('--grain', draw(1)); n.style.setProperty('--grain-night', draw(0.7));
   document.body.append(n);
 }
 
@@ -120,6 +122,10 @@ function rays() {
 // close: the picture is a big close-up, cropped off the left and bottom. meta: a quiet row along the bottom of the picture.
 // Inside the app (a wallet is open), the start screens are plain pages: a Cancel link, the heading, the form.
 // No stage, logo, picture or feature columns (design/wallet-flows.md, rule 1). app.js sets this before each screen.
+// The start screens' own theme switch: the app's switch sits in the shell, which is hidden before a wallet is open.
+const themeIcon = () => icon(effectiveTheme() === 'dark' ? 'sun' : 'moon');
+addEventListener('click', e => { if (e.target.closest?.('.stagetheme')) setTheme(effectiveTheme() === 'dark' ? 'light' : 'dark'); });
+addEventListener('theme', () => { for (const b of document.querySelectorAll('.stagetheme')) b.innerHTML = themeIcon(); });
 let plain = false;
 export const stagePlain = on => { plain = Boolean(on); };
 export function stage({ art, alt = '', la = '', en = '', lead = '', body = '', foot = '', tag = '', close = false, meta = '', gear = false, site = false }) {
@@ -129,7 +135,7 @@ export function stage({ art, alt = '', la = '', en = '', lead = '', body = '', f
   const short = close;
   return `<div class="stage${close ? ' close' : ''}${short ? ' hero-short' : ''}">
     <section class="stone-side">
-      <header class="stage-top">${lockup('#/welcome')}${site ? `<a class="site" href="https://nostra.sh" rel="noopener">nostra.sh ${icon('ext')}</a>` : ''}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}${gear ? `<a class="gear" href="#/settings" aria-label="Settings" title="Settings">${icon('gear')}</a>` : ''}</header>
+      <header class="stage-top">${lockup('#/welcome')}${site ? `<a class="site" href="https://nostra.sh" rel="noopener">nostra.sh ${icon('ext')}</a>` : ''}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}<button class="ib stagetheme" type="button" aria-label="Switch light or dark theme" title="Theme">${themeIcon()}</button>${gear ? `<a class="gear" href="#/settings" aria-label="Settings" title="Settings">${icon('gear')}</a>` : ''}</header>
       <div class="stage-body">${close ? '<i class="orn" aria-hidden="true"><b></b></i>' : ''}${la ? `<p class="la" lang="la">${la}</p>` : ''}<h1>${en}</h1>${lead ? `<p class="lead">${lead}</p>` : ''}${body}</div>
     </section>
     <section class="stage-scene vista">

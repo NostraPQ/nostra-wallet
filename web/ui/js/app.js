@@ -4,7 +4,8 @@ import { $, $$, esc, eyes, icon, modal, nf, speed, toast, dropdowns } from './do
 import { ask, isUnlocked, lock, setAutoLock, setUnlocked, whenLocked } from './keys.js';
 import { idbGet } from './idb.js';
 import { DESKTOP, host, useAdapter } from './host.js';
-import { accountActs, accountName, forgetFaucet, go, isWatch, loadAccount, loadData, me, netName, node, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
+import { accountActs, accountName, forgetFaucet, go, isWatch, loadAccount, loadData, me, netName, network, node, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
+import { fileProblem } from '../../core/networks.js';
 import { MAX_ACCOUNTS, NAME_MAX, defaultName, nextIndex, cleanName, nameTaken } from '../../core/accounts.js';
 import { readLink } from '../../core/money.js';
 import { applyTheme, effectiveTheme, setTheme } from './theme.js';
@@ -271,12 +272,14 @@ function shell() {
       return;
     }
     // The wallet chip: its seal, the wallet's name, the account in use (or the short address), a down arrow.
+    // A watch wallet shows its "Watch only" tag on the second line instead: both did not fit, and the tag ran past the
+    // chip's edge. Its address stays in the chip's label and tip, and on the banknote.
     // It opens the Wallets sheet (ui/js/wallets.js), the one place for wallets, accounts, Settings and Log out.
     const wn = thisWallet()?.name ?? (isWatch() ? 'Watching' : 'My wallet');
     const sub = !isWatch() && shownAccounts().length > 1 ? `${accountName()} · ${cut(a, 4, 4)}` : cut(a, 6, 4);
     const subHtml = !isWatch() && shownAccounts().length > 1 ? `<span class="an">${esc(accountName())}</span><span class="ad"> · ${esc(cut(a, 4, 4))}</span>` : esc(sub);
     const lab = `Wallets: ${esc(wn)}, ${esc(sub)}${isWatch() ? ', watch only' : ''}`;
-    el.innerHTML = `<button class="acct" type="button" id="acct" aria-haspopup="dialog" aria-expanded="false" aria-label="${lab}. ${esc(NET.say)}" data-label="${lab}" data-tip="${esc(wn)}\n${esc(sub)}"><span class="sgav" aria-hidden="true">${sigil(a, 40)}${netDot()}</span><b><span class="wn">${esc(wn)}</span></b><span class="chev" aria-hidden="true">${icon('down')}</span><span class="a">${subHtml}${isWatch() ? '<span class="wtag">Watch only</span>' : ''}</span></button>`;
+    el.innerHTML = `<button class="acct${isWatch() ? ' watch' : ''}" type="button" id="acct" aria-haspopup="dialog" aria-expanded="false" aria-label="${lab}. ${esc(NET.say)}" data-label="${lab}" data-tip="${esc(wn)}\n${esc(sub)}"><span class="sgav" aria-hidden="true">${sigil(a, 40)}${netDot()}</span><b><span class="wn">${esc(wn)}</span></b><span class="chev" aria-hidden="true">${icon('down')}</span><span class="a">${isWatch() ? '<span class="wtag">Watch only</span>' : subHtml}</span></button>`;
     $('#acct').onclick = e => { e.stopPropagation(); openSheet(); };
   });
   wire('#hchip', el => { const open = Boolean(a) && !locked; el.hidden = !open; if (open) { el.innerHTML = `${sigil(a, 28)}<span class="chev" aria-hidden="true">${icon('down')}</span>`; el.setAttribute('aria-label', `Wallets: ${thisWallet()?.name ?? 'this wallet'}`); } });
@@ -297,8 +300,8 @@ async function openWallet(id, password = '') {
   if (w.kind === 'watch') { if (isUnlocked()) quietLock(); }
   else {
     const vault = await idbGet(`vault:${id}`); if (!vault) throw new Error('That wallet’s file couldn’t be read.');
-    const saved = await idbGet(`data:${id}:accounts`).catch(() => null);
-    const info = await ask('open', { vault, password, account: saved?.main === vault.address ? saved.active ?? 0 : 0 });
+    const saved = await idbGet(`data:${id}:accounts`).catch(() => null), seen = await idbGet(`data:${id}:network`).catch(() => '');
+    const info = await ask('open', { vault, password, account: saved?.main === vault.address ? saved.active ?? 0 : 0, seen });
     await host.useWallet(id); await reopen();
     state.info = info; state.active = info.account ?? 0; setUnlocked();
     toast(`${w.name} is open.`, 'good'); accountsChanged(); loadAccount().catch(() => {});
@@ -584,26 +587,26 @@ function netState(kind, text) {
     if (!el.querySelector('.sr')) el.firstElementChild.insertAdjacentHTML('afterend', '<span class="sr"></span>');
     el.querySelector('.sr').textContent = `${text}. `;
   });
-  wire('#nettag', tag => { tag.textContent = netName(); tag.hidden = !netName(); tag.classList.toggle('wait', netName() === 'Practice network'); tag.title = netName() === 'Practice network' ? 'A private practice network.' : (state.status?.network ?? ''); });
+  wire('#nettag', tag => { tag.textContent = netName(); tag.hidden = !netName(); tag.classList.toggle('wait', netName() === 'Practice network'); tag.title = netName() === 'Practice network' ? 'A private practice network.' : (network().network?.name ?? ''); });
 }
 // A clear notice when the node doesn't answer, or answers for another network, with a retry and a way to Settings.
 const nodeForm = el => el.querySelector('a[href="#/settings"]')?.addEventListener('click', () => {
   if (!location.hash.startsWith('#/settings')) return;
   $('#nf')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); $('#nf input')?.focus({ preventScroll: true });
 });
-function offline(error, wrong = '', behind = '') {
+function offline(error, wrong = null, behind = '') {
   document.body.classList.toggle('is-offline', Boolean(error || wrong));
   wire('#offline', el => {
     el.classList.toggle('calm', Boolean(behind && !wrong && !error));
+    el.classList.toggle('net', Boolean(wrong)); // another network: the reason stays in view on every screen
     if (behind && !wrong && !error) { // not a fault, but what the wallet shows may be old or not real
       el.innerHTML = `<div><b>${esc(behind[0])}</b><span>${esc(behind[1])}</span></div><div class="row">${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}</div>`;
       el.hidden = false; return;
     }
-    if (wrong) {
-      el.innerHTML = `<div><b>This node is on another network</b><span>It says <span class="mono">${esc(wrong)}</span>, but this wallet last used <span class="mono">${esc(state.seen)}</span>. Payments made here would go to the other network.</span></div>
-        <div class="row"><a class="btn sm" href="#/settings">Open settings</a><button class="btn sm ghost" type="button" data-retry>Try again</button><button class="btn sm ghost" type="button" data-accept>Use ${esc(wrong)}</button></div>`;
+    if (wrong) { // the node, or the wallet file, is on another network: nothing is signed or sent, and there is no button to go on anyway
+      el.innerHTML = `<div><b>${esc(wrong[0])}</b><span>${esc(wrong[1])}</span></div>
+        <div class="row">${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
       el.querySelector('[data-retry]').onclick = () => check(); nodeForm(el);
-      el.querySelector('[data-accept]').onclick = async () => { state.seen = wrong; state.wrongNet = ''; await host.saveData('network', wrong).catch(() => {}); offline(null); render(); };
       el.hidden = false; return;
     }
     if (!error) { el.hidden = true; return; }
@@ -626,15 +629,17 @@ async function check() {
     if (nw && !state.network) state.network = nw;
     // No new block for 10 minutes on a network that aims for one every few seconds or minutes: probably catching up or stalled.
     const quiet = Date.now() - lastTip.at > 10 * 60_000;
-    // The first network this wallet meets is remembered. A different one later gets a clear notice.
-    if (!state.seen && now.network) { state.seen = now.network; host.saveData('network', now.network).catch(() => {}); }
-    state.wrongNet = state.seen && now.network && now.network !== state.seen ? now.network : '';
+    // The node's network is read against this wallet's own list, and the open wallet file against the node's network
+    // (core/networks.js). A file is for one network: on any other, nothing is signed or sent, and the notice says why.
+    const read = network(), mine = read.network && !read.problem ? fileProblem(state.vault, read.network, state.seen) : '';
+    state.wrongNet = read.problem ? `${read.text} Nothing is signed or sent here.` : mine;
+    const wrong = read.problem ? ['This node is on another network', state.wrongNet] : mine ? ['This wallet is for another network', mine] : null;
     // A node that is still reading the chain, or a private practice network, is said plainly: what shows may be old or not real.
-    const practice = /local|instant/.test(now.network ?? ''), catching = now.synced === false && !practice;
-    const behind = catching ? ['This node is still catching up', `It is at block ${nf(now.height)} and is still reading the testnet from other nodes. Balances and payments here may be out of date until it has caught up.`]
-      : practice ? ['Practice network', `This node is on “${now.network}”, a private network for developers, not the Nostra testnet.`] : '';
-    netState(state.wrongNet ? 'down' : quiet || catching ? 'sync' : 'up', state.wrongNet ? `Another network: ${now.network}` : catching ? `Catching up, at block ${nf(now.height)}` : quiet ? `Waiting for blocks, at ${nf(now.height)}` : `Connected, block ${nf(now.height)}`);
-    offline(null, state.wrongNet, behind);
+    const practice = read.network?.kind === 'practice', catching = now.synced === false && !practice;
+    const behind = catching ? ['This node is still catching up', `It is at block ${nf(now.height)} and is still reading the chain from other nodes. Balances and payments here may be out of date until it has caught up.`]
+      : practice ? ['Practice network', `This node is on “${read.network.name}”, a private network for developers, not the Nostra testnet.`] : '';
+    netState(wrong ? 'down' : quiet || catching ? 'sync' : 'up', wrong ? 'Another network' : catching ? `Catching up, at block ${nf(now.height)}` : quiet ? `Waiting for blocks, at ${nf(now.height)}` : `Connected, block ${nf(now.height)}`);
+    offline(null, wrong, behind);
     if ((changed || first) && current?.live && (isUnlocked() || isWatch())) await freshen();
   } catch (e) {
     state.online = false;

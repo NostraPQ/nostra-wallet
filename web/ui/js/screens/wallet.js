@@ -10,7 +10,7 @@ import { $, $$, copyBtn, download, esc, full, icon, kb, modal, nf, toast, when }
 import { ask } from '../keys.js';
 import { identicon } from '../scene.js';
 export { identicon };
-import { accountName, amount, cachedAccount, dirIcon, emptyState, go, isWatch, loadAccount, loading, me, net, node, page, saveBook, saveLabels, state, tabs, testTag, onTest, NM, tryAgain } from '../state.js';
+import { accountName, amount, cachedAccount, dirIcon, emptyState, explorerAt, faucetHere, go, isWatch, loadAccount, loading, me, net, node, page, saveBook, saveLabels, state, tabs, testTag, onTest, NM, tryAgain } from '../state.js';
 import { DESKTOP } from '../host.js';
 import { chartsTab, networkTab } from './portfolio.js';
 
@@ -43,17 +43,19 @@ export function seal(i, sig = null, mode = 'idle') { // mode: idle (not signed y
     <figcaption><b>${name}</b><span>${math}. ${line}</span><span class="said">${said} <span class="sub">${st === 'idle' ? 'About ' : ''}${size}</span></span></figcaption></figure>`;
 }
 const seals = (view, mode) => `<div class="seals">${seal(0, view?.lattice, mode)}${seal(1, view?.hash, mode)}</div>`;
-const noPayments = () => emptyState({ title: 'No payments yet', text: `${node.features.faucet ? 'Get testnet N from the faucet, or share your address.' : 'Share your address to receive coins.'} Blocks mined to this address show here too.`, action: '<a class="btn sm" href="#/receive">Show my address</a>' });
+const noPayments = () => emptyState({ title: 'No payments yet', text: `${faucetHere() ? 'Get testnet N from the faucet, or share your address.' : 'Share your address to receive coins.'} Blocks mined to this address show here too.`, action: '<a class="btn sm" href="#/receive">Show my address</a>' });
 
 // A short list for the overview: payments and blocks this address mined, newest first.
+// Each row carries its own name for screen readers: what it was, who with and how much.
 export function feedList(list, n = 6, mined = []) {
   if (!list.length && !mined.length) return noPayments();
   const rows = [...list.map(p => ({ p, t: p.time ?? Infinity })), ...mined.map(b => ({ b, t: b.time ?? 0 }))].sort((x, y) => y.t - x.t).slice(0, n);
   return `<ul class="list">${rows.map(({ p, b }) => {
-    if (b) return `<li><a href="#/tx/${esc(b.id)}"><span class="dir mined">${icon('pick')}</span><span class="t"><b>Block ${nf(b.height)} found</b><span>Mining reward · ${when(b.time)}</span></span><span class="a amt-in">+${coins(b.reward, 4)}${NM}</span></a></li>`;
+    if (b) return `<li><a href="#/tx/${esc(b.id)}" aria-label="Block reward #${nf(b.height)}, mined, plus ${coins(b.reward, 4)} N. Open it"><span class="dir mined">${icon('pick')}</span><span class="t"><b>Block reward #${nf(b.height)}</b><span>Mined · ${when(b.time)}</span></span><span class="a amt-in">+${coins(b.reward, 4)}${NM}</span></a></li>`;
     const out = p.from === me(), self = out && p.to === me(), other = out ? p.to : p.from;
-    const who = self ? 'This account' : whoIs(other), label = state.labels[p.id];
-    return `<li><a href="#/tx/${esc(p.id)}">${dirIcon(out)}<span class="t"><b>${label ? esc(label) : self ? 'To yourself' : out ? 'Sent' : 'Received'}</b><span class="wt"><span class="w${who ? '' : ' mono'}">${esc(who || cut(other, 6, 4))}</span><span class="tm"> · ${p.time ? when(p.time) : 'waiting'}</span></span></span><span class="a ${out ? '' : 'amt-in'}">${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}${p.height ? '' : '<small>Waiting</small>'}</span></a></li>`;
+    const who = self ? 'This account' : whoIs(other), label = state.labels[p.id], what = label || (self ? 'To yourself' : out ? 'Sent' : 'Received');
+    const sayRow = `${what}${self ? '' : `, ${out ? 'to' : 'from'} ${who || cut(other, 6, 4)}`}, ${self ? '' : out ? 'minus ' : 'plus '}${coins(p.amount, 4)} N${p.height ? '' : ', waiting'}. Open it`;
+    return `<li><a href="#/tx/${esc(p.id)}" aria-label="${esc(sayRow)}">${dirIcon(out)}<span class="t"><b>${label ? esc(label) : self ? 'To yourself' : out ? 'Sent' : 'Received'}</b><span class="wt"><span class="w${who ? '' : ' mono'}">${esc(who || cut(other, 6, 4))}</span><span class="tm"> · ${p.time ? when(p.time) : 'waiting'}</span></span></span><span class="a ${out ? '' : 'amt-in'}">${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}${p.height ? '' : '<small>Waiting</small>'}</span></a></li>`;
   }).join('')}</ul>`;
 }
 
@@ -107,11 +109,10 @@ async function checkIncoming(list) {
 // Columns: what it was (and with whom), status, signatures, time, fee, amount. Amounts sit right, in tabular figures.
 // In a narrow panel the rows become cards (CSS container query), and Signatures and Fee step aside: the payment page has both.
 const MATURE = 20; // a mining reward can be spent 20 blocks after the block that made it
-const explorerAt = path => ((state.status?.network ?? '').includes('testnet') ? `https://explorer.nostra.sh/${path}` : '');
 function minedRow(b) {
   const tip = Number(state.status?.height ?? 0), left = tip ? MATURE - (tip - b.height) : 0;
   const status = left > 0 ? `<span class="hx-st wait">Spendable in ${left} block${left === 1 ? '' : 's'}</span>` : '<span class="hx-st ok">Spendable</span>';
-  return `<tr data-go="#/tx/${esc(b.id)}" tabindex="0"><td class="c-who"><span class="hx-who"><span class="dir mined">${icon('pick')}</span><span class="hx-t"><b>Block ${nf(b.height)} found</b><span>Mining reward</span></span></span></td>
+  return `<tr data-go="#/tx/${esc(b.id)}" tabindex="0"><td class="c-who"><span class="hx-who"><span class="dir mined">${icon('pick')}</span><span class="hx-t"><b>Block reward #${nf(b.height)}</b><span>Mined to this address</span></span></span></td>
     <td class="c-st">${status}</td><td class="c-sig"><span class="sub" title="Mining rewards are made by the block itself, so they carry no signatures">—</span></td>
     <td class="c-time">${b.time ? when(b.time) : '—'}</td><td class="c-fee r">—</td><td class="c-amt r amt-in"><b>+${coins(b.reward, 4)}${NM}</b></td></tr>`;
 }
@@ -170,6 +171,7 @@ export function send(tab = 'pay') {
 
   const summary = () => {
     const f = $('#f'); if (!f) return;
+    if (state.account && BigInt(state.account.balance ?? 0) > 0n) $('#nocoins')?.remove(); // coins arrived while the screen was open
     const v = toUnits(f.amt.value.trim()) ?? 0n, fe = fee();
     const N = u => amount(u);
     const over = v + fe > left(0n) && v;
@@ -226,12 +228,14 @@ export function send(tab = 'pay') {
       d.busy = true; d.title('Signing with both keys');
       d.set(`${short}<div class="mt">${steps(null)}</div>`, '<p class="say" role="status">Keep this open. The hash signature takes a moment.</p><button class="btn main" type="button" disabled><span class="spin"></span> Signing…</button>');
       try {
-        if (state.wrongNet) throw Object.assign(new Error(`The node is on another network (${state.wrongNet}). Nothing was signed.`), { final: true });
+        // The wallet file's own network, with this wallet's name and first block for it. A node on another network,
+        // or a file made for another one, stops here: nothing is signed.
+        const on = net();
         // The account as the chain has it now picks the form: once the chain keeps this account's keys, the payment
         // names the address and leaves the keys out (the short form), which is what the fee was priced for.
         const acct = await node.account(me()), fields = signingFields(acct, me());
         if (fe < feeFor(paymentSize(acct), perKB())) throw Object.assign(new Error('The fee for this payment changed. Nothing was signed. Close this and review it again.'), { final: true });
-        signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: net(), height: Number(state.status?.height ?? 0) });
+        signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: on, height: Number(state.status?.height ?? 0) });
       } catch (e) {
         d.busy = false; d.set(`${short}<div class="mt">${steps(null, true)}</div>`, `<p class="say bad">${esc(e.message)}</p><button class="btn" type="button" data-no>Close</button>${e.final ? '' : '<button class="btn main" type="button" data-again>Try again</button>'}`);
         d.foot.querySelector('[data-no]').onclick = () => d.close();
@@ -334,7 +338,7 @@ export function send(tab = 'pay') {
         if (!to) return at(f.to, 'Enter an address, a nostra: link or a saved name.');
         const bad = addressProblem(to); if (bad) return at(f.to, bad);
         if (to === me()) return at(f.to, 'That’s this account’s own address.');
-        if (state.wrongNet) return blocked('Another network', `The node is on another network (${esc(state.wrongNet)}), so nothing is sent. Check Settings before you send.`, '<a class="btn sm" href="#/settings">Open Settings</a>');
+        if (state.wrongNet) return blocked('Another network', esc(state.wrongNet), DESKTOP ? '<a class="btn sm" href="#/settings">Open Settings</a>' : ''); // only the desktop app can change its node
         if (state.online === false) {
           // Ask now instead of waiting for the next check: the node may be back already.
           try { await node.status(); } catch {
@@ -493,6 +497,9 @@ export function sigCards(s) {
 }
 
 // RECEIVE
+// One terminal command with this account's address in it, and a button that copies the whole line.
+const cmdRow = (title, text, command) => `<div class="mc-row"><div class="mc-t"><b>${title}</b><p>${text}</p></div>
+  <div class="mc-cmd"><code>${esc(command)}</code><button class="btn sm" type="button" data-copy="${esc(command)}" aria-label="Copy the command: ${esc(title)}">Copy</button></div></div>`;
 export function receive() {
   const draw = () => {
     const amt = $('#amt').value.trim(), units = amt ? toUnits(amt) : null, note = $('#note').value;
@@ -524,6 +531,15 @@ export function receive() {
             <li class="warn"><span class="fi" aria-hidden="true">${icon('shield')}</span><div><b>Only Nostra wallets can pay it</b><p>It starts with 0x, but it isn’t an Ethereum address. It has 64 characters after 0x. MetaMask, other Ethereum wallets and exchanges can’t send to it, because they can’t make post-quantum signatures.</p></div></li>
             <li><span class="fi" aria-hidden="true">${icon('pick')}</span><div><b>Mining rewards land here too</b><p>Blocks you mine pay this address. They can be spent after 20 more blocks.</p></div></li>
           </ul></div>
+        <div class="k-panel sheet minecmd"><div class="sheet-h"><h3>${icon('pick')} Mine to this wallet</h3>${onTest() ? '<span class="tag">Testnet</span>' : ''}</div>
+          <div class="sheet-b">
+            <p class="mc-lead">Run a miner or a node on any computer and let it pay ${many() ? 'this account' : 'this wallet'}. The commands below carry this address. The keys stay here.</p>
+            <div class="mc-rows">
+              ${cmdRow('Mine', 'Mines to this address with all cores but one. Add <span class="mono">--threads 4</span> to choose.', `nostra mine ${me()}`)}
+              ${cmdRow('Run a public node', 'A full node others can connect to (open port 4300). It announces this address for node rewards.', `nostra node --public --reward ${me()}`)}
+            </div>
+            <p class="hint mc-foot">No <span class="mono">nostra</span> command yet? It installs with one line on Mac, Linux and Windows. See <a href="https://docs.nostra.sh/mine-in-the-terminal" target="_blank" rel="noopener">how to install it</a>.</p>
+          </div></div>
         </div>
       </div>`,
     run() {
@@ -542,7 +558,15 @@ export function history(tab = 'payments') {
   // Mined blocks join the list under All and Mined; the other filters are about payments only.
   const minedMatch = b => {
     const q = text.trim().toLowerCase().replace(/^0x/, '').replaceAll(',', '');
-    return !q || [String(b.height), b.id, 'block found', 'mining reward', 'mined'].some(v => String(v).toLowerCase().includes(q));
+    return !q || [String(b.height), b.id, `block reward #${b.height}`, 'block found', 'mining reward', 'mined'].some(v => String(v).toLowerCase().includes(q));
+  };
+  // What mining has paid this address: every block it mined, and the rewards of the ones the node lists (the newest 50).
+  const earned = () => {
+    const list = blocks(), count = Number(state.account?.mined?.count ?? list.length);
+    if (!list.length) return '';
+    const sum = list.reduce((n, b) => n + BigInt(b.reward ?? 0), 0n), tip = Number(state.status?.height ?? 0);
+    const young = tip ? list.filter(b => MATURE - (tip - b.height) > 0).length : 0;
+    return `<span class="dir mined">${icon('pick')}</span><span><b>${nf(count)} block${count === 1 ? '' : 's'} mined</b> by this address. ${count > list.length ? `The newest ${nf(list.length)} paid` : count === 1 ? 'It paid' : 'They paid'} <b class="amt-in">+${coins(sum, 4)}${NM}</b>.${young ? ` ${list.length === 1 ? 'It unlocks' : young === list.length ? 'They unlock' : `${nf(young)} of them unlock`} within 20 blocks.` : ''}</span>`;
   };
   const pick = () => {
     const pays = kind === 'mined' ? [] : filterPayments(all(), me(), { kind, text, labels: state.labels, who: whoIs });
@@ -555,18 +579,20 @@ export function history(tab = 'payments') {
     if ($('#list')) $('#list').innerHTML = table(rows, total, { kind, text });
     if ($('#count')) $('#count').textContent = !total ? '' : rows.length === total ? `${nf(total)} ${total === 1 ? 'entry' : 'entries'}` : `${nf(rows.length)} of ${nf(total)}`;
     if ($('#csv')) $('#csv').disabled = !rows.length;
+    if ($('#earn')) { const say = kind === 'all' || kind === 'mined' ? earned() : ''; $('#earn').hidden = !say; $('#earn').innerHTML = say; }
     checkIncoming(all());
   };
   if (tab === 'charts') inner = chartsTab();
   if (tab === 'network') inner = networkTab();
   const kinds = [['all', 'All'], ['in', 'Received'], ['out', 'Sent'], ['mined', 'Mined'], ['waiting', 'Waiting'], ['labelled', 'With a note']];
   return {
-    html: `${page({ title: 'History', art: 'sundial', alt: 'An engraved sundial with a keyhole', la: 'Annales', sub: tab === 'network' ? 'How the whole network is doing.' : 'Your newest 50 payments and mined blocks, as the node lists them. Incoming signatures are checked here.' })}
+    html: `${page({ title: 'History', art: 'sundial', alt: 'An engraved sundial with a keyhole', la: 'Annales', sub: tab === 'network' ? 'How the whole network is doing.' : 'Your newest payments and mined blocks, up to 50 of each, as the node lists them. Incoming signatures are checked here.' })}
       ${tabs('history', [['payments', 'Payments'], ['charts', 'Charts'], ['network', 'Network']], tab)}
       ${inner ? inner.html : `<div class="hx"><div class="tools hx-tools">
           <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search address, note, amount, block or id" autocomplete="off" spellcheck="false" aria-label="Search history"></label>
           <div class="seg" id="filter" role="group" aria-label="Show">${kinds.map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="${k === 'all'}">${t}</button>`).join('')}</div>
           <span class="hx-end"><span class="sub" id="count" aria-live="polite"></span><button class="btn sm" id="csv" type="button" disabled>${icon('save')} Export CSV</button></span></div>
+        <p class="hx-earn" id="earn" hidden></p>
         <div class="k-panel hx-list" id="list">${loading('Loading your history…')}</div><p class="hint hx-foot">Open a payment or a mined reward to see its confirmations, both signatures and your private note.</p></div>`}`,
     run(onEnd) {
       if (inner) return inner.run?.(onEnd);
@@ -634,12 +660,13 @@ export function payment(id) {
     if (p?.height && $('#txout')?.hidden) $('#txout').hidden = false;
   };
   // One big card says everything about the payment: what it was, the amount, how settled it is, who paid whom and
-  // its id. Under it, boxes of their own: the links, the private note, the signatures.
-  const card = ({ kind, amt, line = '', rows }) => `<div class="sheet-h"><h3>${kind}</h3><span id="txtag"></span></div>
+  // its id. Its links (explorer, copy link, send back) sit in the card's own top row (founder, 9 Dec), not in a box
+  // below. Under it, boxes of their own: the private note, the signatures.
+  const card = ({ kind, amt, line = '', rows, actions = '' }) => `<div class="sheet-h tx-head"><h3>${kind}</h3><span id="txtag"></span>${actions}</div>
     <div class="sheet-b">${amt}${line ? `<p class="sub tx-with">${line}</p>` : ''}<div class="tx-set" id="txset" aria-live="polite"></div><dl class="kv hx-kv txp-kv">${rows}</dl></div>`;
   const idRow = (label, hex) => `<div><dt>${label}</dt><dd class="hx-copy"><span class="mono" title="0x${esc(hex)}">${esc(cut(`0x${hex}`, 12, 10))}</span>${copyBtn(`0x${hex}`, `Copy the ${label.toLowerCase()}`)}</dd></div>`;
-  const boxes = actions => { $('#links').innerHTML = `<div class="sheet-h"><h3>Links</h3></div><div class="sheet-b">${actions}</div>`; $('#notep').innerHTML = `<div class="sheet-h"><h3>Private note</h3></div><div class="sheet-b">${noteForm(id)}</div>`; };
-  const acts = (to, sendWord, ext) => `<div class="tx-acts">${to ? `<button class="btn sm main" type="button" data-send="${esc(to)}">${icon('send')} ${sendWord}</button>` : ''}${ext ? `<a class="btn sm" id="txout" href="${esc(ext)}" target="_blank" rel="noopener"${b || p.height ? '' : ' hidden'}>${icon('ext')} Open in explorer</a>` : ''}<button class="btn sm" type="button" data-copy="${esc(linkTo(id))}">${icon('copy')} Copy link</button></div>`;
+  const boxes = () => { $('#notep').innerHTML = `<div class="sheet-h"><h3>Private note</h3></div><div class="sheet-b">${noteForm(id)}</div>`; };
+  const acts = (to, sendWord, ext) => `<div class="tx-acts" role="group" aria-label="Links">${to ? `<button class="btn sm main" type="button" data-send="${esc(to)}">${icon('send')} ${sendWord}</button>` : ''}${ext ? `<a class="btn sm" id="txout" href="${esc(ext)}" target="_blank" rel="noopener"${b || p.height ? '' : ' hidden'}>${icon('ext')} Open in explorer</a>` : ''}<button class="btn sm" type="button" data-copy="${esc(linkTo(id))}">${icon('copy')} Copy link</button></div>`;
   const wire = () => {
     if ($('#lab')) $('#lab').onsubmit = async e => {
       e.preventDefault(); const l = cleanLabel(e.target.l.value);
@@ -652,7 +679,7 @@ export function payment(id) {
     // No picture header here: the payment's own card is the top of the page.
     html: `<a class="back txp-back" href="${esc(String(from ?? '#/history').startsWith('#/') ? from ?? '#/history' : '#/history')}">${icon('back')} ${esc(backName(from ?? '#/history'))}</a>
       <div class="txp tx"><section class="k-panel sheet" id="one">${loading()}</section>
-      <div class="txp-row" id="txrow" hidden><div class="k-panel sheet" id="links"></div><div class="k-panel sheet" id="notep"></div></div>
+      <div class="k-panel sheet" id="notep" hidden></div>
       <div class="k-panel sheet" id="sigp" hidden><div class="sheet-h"><h3>${icon('key')} Signatures</h3><span id="sigtag"></span></div><div class="sheet-b" id="sig"></div></div></div>`,
     async run() {
       // Back is one step back in the browser's own history, so the list is where it was left.
@@ -676,12 +703,12 @@ export function payment(id) {
       }
       if (!$('#one')) return;
       if (!b && !p) return missing();
-      $('#txrow').hidden = false; $('#sigp').hidden = false;
+      $('#notep').hidden = false; $('#sigp').hidden = false;
       if (b) {
-        $('#one').innerHTML = card({ kind: `<span class="dir mined">${icon('pick')}</span> Mined reward`, amt: `<div class="balfig tx-amt amt-in">+${coins(b.reward)}${NM}${testTag()}</div>`, line: `For finding block ${nf(b.height)} with this address.`,
-          rows: `<div><dt>Type</dt><dd>Mined reward</dd></div><div><dt>From</dt><dd>The block itself: new coins, made by its proof of work</dd></div>${party('To', me())}${idRow('Block id', b.id)}
-            <div><dt>Fee</dt><dd class="num">None</dd></div>${blockRow(b.height, b.time)}` });
-        boxes(acts('', '', explorerAt(`block/${b.height}`)));
+        $('#one').innerHTML = card({ kind: `<span class="dir mined">${icon('pick')}</span> Block reward #${nf(b.height)}`, amt: `<div class="balfig tx-amt amt-in">+${coins(b.reward)}${NM}${testTag()}</div>`, line: `For mining block ${nf(b.height)} to this address.`,
+          rows: `<div><dt>Type</dt><dd>Block reward</dd></div><div><dt>From</dt><dd>The block itself: new coins, made by its proof of work</dd></div>${party('To', me())}${idRow('Block id', b.id)}
+            <div><dt>Fee</dt><dd class="num">None</dd></div>${blockRow(b.height, b.time)}`, actions: acts('', '', explorerAt(`block/${b.height}`)) });
+        boxes();
         $('#sig').innerHTML = '<p class="sub">A mining reward is made by the block itself, so it carries no signatures. Every node checks the block’s proof of work instead.</p>';
         paint(); wire(); return;
       }
@@ -693,8 +720,9 @@ export function payment(id) {
         amt: keys ? '<div class="balfig tx-amt tx-word">New keys</div>' : `<div class="balfig tx-amt${inn ? ' amt-in' : ''}">${self ? '' : out ? '−' : inn ? '+' : ''}${coins(p.amount)}${NM}${testTag()}</div>`,
         line: keys || self || (!out && !inn) ? withLine : '',
         rows: `<div><dt>Type</dt><dd>${kind}</dd></div>${party(keys ? 'Account' : 'From', p.from)}${keys ? '' : party('To', p.to)}${idRow('Payment id', p.id)}
-          <div><dt>Fee</dt><dd class="num">${amount(p.fee)}</dd></div>${blockRow(p.height, p.time)}<div><dt>Counter</dt><dd class="num">${esc(p.nonce)}</dd></div>` });
-      boxes(acts(keys || self ? '' : other, out ? 'Send to this address' : 'Send back', explorerAt(`tx/${id}`)));
+          <div><dt>Fee</dt><dd class="num">${amount(p.fee)}</dd></div>${blockRow(p.height, p.time)}<div><dt>Counter</dt><dd class="num">${esc(p.nonce)}</dd></div>`,
+        actions: acts(keys || self ? '' : other, out ? 'Send to this address' : 'Send back', explorerAt(`tx/${id}`)) });
+      boxes();
       paint(); wire();
       if (keys) { $('#sig').innerHTML = '<p class="sub">A key change is signed by the keys it replaces. Every node checks those signatures before the change enters a block.</p>'; return; }
       if (!node.features.signedPayments) { $('#sig').innerHTML = '<p class="sub">This node can’t return the signed payment, so the signatures can’t be shown.</p>'; return; }

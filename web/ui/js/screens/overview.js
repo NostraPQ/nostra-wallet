@@ -3,12 +3,16 @@
 import { coins, cut } from '../../../core/money.js';
 import { spendable } from '../../../core/history.js';
 import { $, esc, icon, nf, secs, speed, toast } from '../dom.js';
-import { accountName, cachedAccount, host, isWatch, loadAccount, me, netName, node, state, testTag, NM, tryAgain } from '../state.js';
+import { accountName, cachedAccount, faucetHere, host, isWatch, loadAccount, me, netName, node, state, testTag, NM, tryAgain } from '../state.js';
 import { arm, disarm } from '../minerule.js';
 import { feedList, rememberFaucet } from './wallet.js';
 
 // "1,284.50316" → big whole part, small decimals
-const money = (units, digits = 4) => { const [w, p] = coins(units, digits).split('.'); return `${w}${p ? `<small>.${p}</small>` : ''}${NM}`; };
+// Balances on this screen always show four decimals, zeros included (quality, 9 Dec), so the banknote, "ready to
+// spend" and "waiting" line up and add up by eye. Each is cut to four decimals before it is shown.
+const CUT = 10000n, cut4 = units => { const v = BigInt(units); return v - (v % CUT); };
+const fixed4 = units => { const s = coins(units, 4); if (s.startsWith('<')) return s; const [w, p = ''] = s.split('.'); return `${w}.${p.padEnd(4, '0')}`; };
+const money = units => { const s = fixed4(units), i = s.indexOf('.'); return `${s.slice(0, i)}<small>${s.slice(i)}</small>${NM}`; };
 // The balance counts up to a new value in about 0.7 s (calm ease-out); it is set at once for reduced motion.
 function countUp(el, to) {
   const from = el.dataset.v ? BigInt(el.dataset.v) : 0n;
@@ -202,11 +206,12 @@ export function overview() {
     if (!a || !$('#bal')) return;
     const total = BigInt(a.balance), free = spendable(a) > 0n ? spendable(a) : 0n, wait = total > free ? total - free : 0n;
     countUp($('#bal'), total);
-    $('#free').innerHTML = money(free, 4);
+    $('#free').innerHTML = money(free);
+    const waitShown = cut4(total) - cut4(free); // what the two figures above leave, so the three always add up
     $('#meter').style.width = `${total > 0n ? Number((free * 1000n) / total) / 10 : 0}%`;
     $('#meter').parentElement.hidden = total === 0n; // an empty wallet has nothing to measure
     const out = a.payments.filter(p => !p.height && p.from === me()).length;
-    $('#wait').textContent = wait > 0n ? `${coins(wait, 4)} waiting${out ? `, ${out} payment${out > 1 ? 's' : ''} going out` : ', mining rewards unlock after 20 blocks'}` : total > 0n ? 'Nothing locked' : '';
+    $('#wait').textContent = wait > 0n ? `${waitShown > 0n ? fixed4(waitShown) : coins(wait, 4)} waiting${out ? `, ${out} payment${out > 1 ? 's' : ''} going out` : ', mining rewards unlock after 20 blocks'}` : total > 0n ? 'Nothing locked' : '';
     $('#acts').innerHTML = feedList(a.payments, 5, a.mined?.blocks ?? []);
     drawMiner();
   };
@@ -226,7 +231,7 @@ export function overview() {
             <div class="shine" aria-hidden="true"></div>
           </article>
           </div>
-          <div class="ov-acts">${isWatch() ? '' : `<a class="act main" href="#/send"><i>${icon('send')}</i><b>Send</b><span>Pay an address</span></a>`}<a class="act" href="#/receive"><i>${icon('recv')}</i><b>${isWatch() ? 'Show the address' : 'Receive'}</b><span>${isWatch() ? 'The address and its code' : 'Your address and code'}</span></a><button class="act" type="button" data-copy="${esc(a0)}"><i>${icon('copy')}</i><b>Copy address</b><span>${esc(cut(a0, 6, 4))}</span></button><button class="act" id="tap" type="button" hidden><i>${icon('plus')}</i><b>Get testnet N</b><span>From the faucet</span></button></div><div id="tapsay"></div>
+          <div class="ov-acts">${isWatch() ? '' : `<a class="act main" href="#/send" aria-label="Send: pay an address"><i>${icon('send')}</i><b>Send</b><span>Pay an address</span></a>`}<a class="act" href="#/receive" aria-label="${isWatch() ? 'Show the address and its code' : 'Receive: your address and code'}"><i>${icon('recv')}</i><b>${isWatch() ? 'Show the address' : 'Receive'}</b><span>${isWatch() ? 'The address and its code' : 'Your address and code'}</span></a><button class="act" type="button" data-copy="${esc(a0)}" aria-label="Copy address ${esc(cut(a0, 6, 4))}"><i>${icon('copy')}</i><b>Copy address</b><span>${esc(cut(a0, 6, 4))}</span></button><button class="act" id="tap" type="button" aria-label="Get testnet N from the faucet" hidden><i>${icon('plus')}</i><b>Get testnet N</b><span>From the faucet</span></button></div><div id="tapsay"></div>
         </section>
         <aside class="stele" aria-label="At a glance">
           <figure class="stele-head"><img src="ui/art/sera.webp" loading="lazy" decoding="async" width="900" height="690" alt="Stone relief of two padlocks on one plinth: every payment carries two locks"><figcaption><b>Every payment is signed twice.</b> ML-DSA-65 and SLH-DSA-SHA2-128s: two kinds of post-quantum maths, so breaking one isn’t enough.</figcaption></figure>
@@ -249,7 +254,7 @@ export function overview() {
     async run(onEnd) {
       onEnd(engrave($('.bank')));
       const tap = $('#tap');
-      if (node.features.faucet && !(state.status?.network ?? '').includes('main')) tap.hidden = false;
+      if (faucetHere()) tap.hidden = false; // never on a network without a faucet of its own, whatever the node offers
       // The faucet gives once a day per address. The wallet remembers when this address last claimed and counts down,
       // so nobody clicks into an error. (The server keeps the real rule; this only mirrors it.)
       const key = `nostra-faucet:${me()}`, DAY = 864e5, sub = tap.querySelector('span');

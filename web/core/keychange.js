@@ -14,7 +14,9 @@ import { keysFor, wipeKeys } from './phrase.js';
 export const keyChangeFee = keysStored => feeFor(keysStored ? SIZES.keyChange : SIZES.firstKeyChange);
 
 // The exact bytes both signatures cover.
-export const keyChangeMessage = (bytes, network) => messageOf(bytes, { name: network });
+// `network` is the network's name, or { name, genesis } to name its first block too (core/networks.js).
+const named = network => (typeof network === 'string' ? { name: network } : network);
+export const keyChangeMessage = (bytes, network) => messageOf(bytes, named(network));
 
 // Builds and signs the request. `entropy` is the wallet's 24-word secret; the new keys come from the same words.
 // `keysStored` comes from the node's account route: if the chain doesn't keep the keys yet, the change carries them.
@@ -24,7 +26,7 @@ export function prepareKeyChange({ entropy, generation, address, network, nonce,
   const next = keysFor(entropy, generation + 1);
   // The secret halves of both key pairs are zeroed as soon as the request is signed.
   try {
-    const on = { name: network };
+    const on = named(network);
     const bytes = signKeyChange(current, { next, generation, fee: BigInt(fee), nonce: BigInt(nonce), expires, ...(keysStored && { from: address }) }, on);
     const change = decodePayment(bytes, on);
     if (change.from !== address) throw new Error('These keys don’t belong to this address.');

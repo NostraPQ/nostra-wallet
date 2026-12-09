@@ -1490,7 +1490,9 @@ button.ws-row.ws-way{grid-template-columns:40px minmax(0,1fr) 14px;min-height:66
 }
 /* the watch tag rides on the address line, so the name keeps its room */
 .rail-foot #acct .a{display:flex;align-items:center;gap:6px;min-width:0}
-.rail-foot #acct .a .wtag{margin-left:2px}
+.rail-foot #acct .a .wtag{margin-left:0}
+/* A watch wallet's chip (9 Dec): the tag is the second line, and the name is set a touch smaller so "Watched 0x1234" fits whole. */
+.rail-foot #acct.watch b .wn{font-size:18.5px}
 /* phones: the logo row (lockup and gear) is the box's own top row, above the heading; the picture has nothing on it */
 @media (max-width:860px){
   .stage.close .stage-top,.stage .stage-top{position:relative!important;top:auto!important;left:auto!important;right:auto!important;display:flex!important;align-items:center;min-height:36px;margin:-6px 0 12px!important;padding:0!important}
@@ -1652,8 +1654,12 @@ html,body{overscroll-behavior:none}
 .txp-back{display:inline-flex;align-items:center;gap:8px;margin:2px 0 18px;font:500 14px/1 var(--ui);color:var(--soft);text-decoration:none}
 .txp-back:hover,.txp-back:focus-visible{color:var(--head)}
 .txp-back svg{width:11px;height:auto}
-.txp-row{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:24px}
-@container txp (max-width:1040px){.txp-row{grid-template-columns:minmax(0,1fr)}}
+.txp>.k-panel[hidden]{display:none}
+/* The payment's links sit in its own card, in the top row beside the title (founder, 9 Dec); on a narrow card they take the next line. */
+.txp .tx-head{flex-wrap:wrap;justify-content:flex-start;row-gap:14px}
+.txp .tx-head .tx-acts{margin-left:auto}
+/* Phones: "Send back" takes a line, the two links share the next one. */
+@container txp (max-width:720px){.txp .tx-head .tx-acts{flex-basis:100%;margin-left:0;gap:8px}.txp .tx-head .tx-acts .btn{flex:1 1 auto;justify-content:center;padding-inline:10px;font-size:13.5px;white-space:nowrap}.txp .tx-head .tx-acts .btn.main{flex-basis:100%}}
 .txp .tx-acts,.txp .tx-note{margin:0}
 .txp .txp-kv{margin-top:22px}
 .txp .tx-who{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
@@ -1688,3 +1694,54 @@ html,body{overscroll-behavior:none}
 .ct .who .mono.whole{white-space:normal;word-break:normal;overflow-wrap:anywhere}
 /* Wallets sheet: the line under the wallet's name wraps on a phone instead of being cut */
 .ws-note{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+
+/* iPhone: a field under 16px makes Safari zoom the whole page in and leave it there, so the word boxes are 16px on a phone */
+@media (max-width:860px){.words.plates li input,#words li input{font-size:16px!important}}
+/* Word boxes: the typed word sits on the same line as its number (the general field rule pushed it 6px down) */
+.words.plates li input,#words li input{margin:0!important}
+/* A step's heading takes the focus when the step changes, for screen readers: no ring around it */
+.step h2[tabindex="-1"]:focus{outline:none}
+/* The grain's two sheets (scene.js): the night one is lighter by itself, so the layer needs no opacity */
+.grain{background-image:var(--grain)}
+:root[data-theme=dark] .grain{opacity:1;background-image:var(--grain-night)}
+/* The ground behind the page (what a hard scroll or a phone's bounce shows) follows the theme in use. The page's own
+   first style sets it for "Light" and "Dark"; this covers "System" on a device that is in dark mode. */
+html:not([data-theme]){background:var(--bg)}
+/* The start screens' own theme switch, in the logo row (the app's switch sits in the shell, which is hidden there). */
+.stage-top .lockup{margin-right:auto}
+.stage-top .stagetheme{flex:none;width:40px;height:40px;margin-left:8px;color:var(--stonetext)}
+.stage-top .stagetheme svg{width:18px;height:18px}
+.stage-top .stagetheme:focus-visible{outline:2px solid var(--v5);outline-offset:-2px}
+.stage-top .stagetheme + .gear{margin-left:0!important}
+/* A narrow stone panel (a small laptop window) has no room for the whole row: the site link goes first (the screen
+   links to nostra.sh below as well), then the tag. The logo and the theme switch always stay. */
+@media (min-width:861px) and (max-width:1219px){.stage .stone-side .stage-top .site{display:none}}
+@media (min-width:861px) and (max-width:979px){.stage:not(.flowing) .stone-side .stage-top .tag{display:none}}
+
+/* Receive: "Mine to this wallet". Two terminal commands with this account's address in them, each with its own copy
+   button. History: one line that sums up what mining has paid this address. */
+.minecmd .mc-lead{margin:0 0 20px;max-width:72ch;font-size:14.5px;line-height:1.55;color:var(--soft)}
+.mc-rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 32px}
+.mc-row{min-width:0;display:flex;flex-direction:column;gap:12px}
+.mc-t b{display:block;font-family:"Instrument Serif",serif;font-weight:400;font-size:20px;line-height:1.15;margin:0 0 6px}
+.mc-t p{margin:0;font-size:13.5px;line-height:1.5;color:var(--soft)}
+.mc-t .mono,.mc-foot .mono{font-size:12.5px;white-space:nowrap}
+.mc-cmd{margin-top:auto;display:flex;align-items:flex-start;gap:12px;padding:12px 12px 12px 14px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:color-mix(in srgb,currentColor 4%,transparent)}
+.mc-cmd code{flex:1;min-width:0;align-self:center;font:500 12.5px/1.6 var(--hash);color:var(--text);overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
+.mc-cmd code::before{content:"$ ";opacity:.45;-webkit-user-select:none;user-select:none}
+.mc-cmd .btn{flex:none}
+.minecmd .mc-foot{margin:20px 0 0}
+@media (max-width:860px){.mc-rows{grid-template-columns:1fr}}
+.hx-earn{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:0 4px;font-size:14px;line-height:1.5;color:var(--soft)}
+.hx-earn[hidden]{display:none}
+.hx-earn b{font-weight:600;color:var(--text)}
+.hx-earn .dir{flex:none}
+
+/* Another network (the node's, or the wallet file's): the reason is shown in full on the start screens too, where
+   other notices are one line. */
+.bare .offline.net{flex-wrap:wrap;padding:12px 12px 12px 16px;max-height:60vh;overflow:auto}
+.bare .offline.net>div:first-child{flex:1 1 260px;min-width:0}
+.bare .offline.net>div:first-child>span{display:block;margin-top:2px;font-size:13px;line-height:1.45}
+/* On a phone the start screens keep their form in the lower half, so this taller notice sits at the top, over the
+   picture, and the form stays free. */
+@media (max-width:860px){.bare .offline.net{top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;max-height:42vh}}

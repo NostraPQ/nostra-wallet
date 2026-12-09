@@ -1,7 +1,7 @@
 {
   "name": "Nostra Wallet",
   "short_name": "Nostra",
-  "description": "Send, receive and mine Nostra. Every payment is signed twice, with ML-DSA-65 and SLH-DSA-128s.",
+  "description": "The post-quantum wallet. Send, receive and mine Nostra. Every payment carries two signatures, ML-DSA-65 and SLH-DSA-SHA2-128s.",
   "start_url": "/#/overview",
   "scope": "/",
   "display": "standalone",

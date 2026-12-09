@@ -6,7 +6,7 @@ const SLEPT = 30_000; // a gap this long in a 5-second tick means the computer w
 
 export function ask(job, args) {
   if (!worker) {
-    worker = new Worker(new URL('./keys-worker.js?v=66c881c42285d4f3', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./keys-worker.js?v=8d82cae71f2dbcbe', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, answer, error } }) => { const j = jobs.get(id); jobs.delete(id); if (error) j?.no(new Error(error)); else j?.yes(answer); };
     worker.onerror = e => { e.preventDefault?.(); for (const j of jobs.values()) j.no(new Error('The wallet can’t run here. Try a newer browser.')); jobs.clear(); worker = null; };
   }

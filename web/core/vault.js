@@ -19,15 +19,20 @@ async function aesKey(password, salt, params) {
 
 const jsonOut = secret => JSON.stringify(secret, (_, value) => (value instanceof Uint8Array ? toHex(value) : value));
 
-export async function lockVault({ address, secret, password, params = KDF, made = Date.now() }) {
+// `network` is the name of the network the file is for (core/networks.js). It is written in the open, next to the
+// address, and keeps the file from being used on another network by accident. It is not part of the lock, so the
+// terminal wallet reads the same file.
+const NETWORK_NAME = /^[a-z0-9][a-z0-9-]{1,39}$/;
+export async function lockVault({ address, secret, password, params = KDF, made = Date.now(), network }) {
   const problem = passwordProblem(password);
   if (problem) throw new Error(problem);
+  if (network !== undefined && (typeof network !== 'string' || !NETWORK_NAME.test(network))) throw new Error('That isn’t a network name.');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const label = text(`${VAULT_TYPE} v${VAULT_VERSION} ${address}`); // the address can't be swapped without the password failing
   const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: label }, await aesKey(password, salt, params), text(jsonOut(secret)));
   return {
-    type: VAULT_TYPE, version: VAULT_VERSION, address, made,
+    type: VAULT_TYPE, version: VAULT_VERSION, address, made, ...(network ? { network } : {}),
     kdf: { name: 'scrypt', N: params.N, r: params.r, p: params.p, salt: toHex(salt) },
     cipher: { name: 'aes-256-gcm', iv: toHex(iv) },
     data: toHex(new Uint8Array(data)),
@@ -42,6 +47,7 @@ export function readVault(vault) {
     throw new Error('This isn’t a Nostra wallet file this version can read.');
   }
   if (!/^0x[0-9a-f]{64}$/.test(vault.address)) throw new Error('This wallet file has a damaged address.');
+  if ('network' in vault && (typeof vault.network !== 'string' || !NETWORK_NAME.test(vault.network))) throw new Error('This wallet file has a damaged network name.');
   const { N, r, p } = vault.kdf;
   if (![N, r, p].every(Number.isInteger) || N < 2 ** 14 || N > 2 ** 20 || (N & (N - 1)) || r < 1 || r > 16 || p < 1 || p > 4) {
     throw new Error('This wallet file asks for settings this app won’t use.');
