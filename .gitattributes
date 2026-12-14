@@ -1,0 +1,2 @@
+# Keep every file byte for byte, so a copy can be compared with the wallet that is online (compare.mjs).
+* -text
