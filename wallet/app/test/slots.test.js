@@ -1,5 +1,8 @@
 // Several wallets in the desktop app: each in its own folder, never written over by another, never deleted.
 // And the build that makes the desktop app from the website wallet. Run: node --test wallet/app/test/slots.test.js
+import { addressFor, keysFor } from '../core/phrase.js';
+import { makeFileProof } from '../core/fileproof.js';
+import { signIn } from './signin.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,15 +18,16 @@ const A = `0x${'a1'.repeat(32)}`, B = `0x${'b2'.repeat(32)}`, C = `0x${'c3'.repe
 const locked = (address, data = 'aa') => ({ type: 'nostra-wallet', version: 2, address, data, kdf: {}, cipher: {} });
 const watched = address => ({ type: 'nostra-watch', version: 1, address });
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
+const WORDS = new Uint8Array(32).fill(3); // a throwaway wallet's secret, for these tests only
 
 let nextPort = 4500 + Math.floor(Math.random() * 30);
 async function app(data, extra = []) {
   const port = nextPort++;
   // No node is needed for these routes: an address where nothing answers is enough.
-  const child = spawn(process.execPath, [path.join(APP, 'start.mjs'), '--no-open', '--port', String(port), '--data', data, '--node', 'http://127.0.0.1:9', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(APP, 'start.mjs'), '--no-open', '--port', String(port), '--data', data, '--node', 'http://127.0.0.1:9', ...(extra.includes('--network') ? [] : ['--network', 'testnet']), ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => { child.stdout.on('data', d => String(d).includes('http://') && resolve()); child.once('exit', reject); setTimeout(reject, 10_000); });
   const base = `http://127.0.0.1:${port}`;
-  const page = await (await fetch(`${base}/`)).text(), token = /data-token="([0-9a-f]+)"/.exec(page)?.[1];
+  const page = await (await fetch(`${base}/`)).text(), token = await signIn(base, data);
   const kv = (key, method = 'GET', value) => fetch(`${base}/local/kv/${encodeURIComponent(key)}`, { method, headers: { 'x-nostra-token': token, 'content-type': 'application/json' }, body: method === 'PUT' ? JSON.stringify({ value }) : undefined });
   const get = async key => (await (await kv(key)).json()).value;
   return { base, page, token, kv, get, stop: () => child.kill() };
@@ -51,10 +55,25 @@ test('wallet slots: each wallet has its own folder, and a locked file is never w
     assert.equal((await kv('vault:wone1', 'PUT', { ...locked(C), replace: true })).status, 409, 'not even when asked to replace');
     assert.equal((await kv('vault:wone1', 'PUT', watched(A))).status, 409, 'a watched address doesn’t replace a locked wallet');
     assert.equal(read(path.join(data, 'wallets', 'wone1', 'wallet.json')).data, 'aa', 'the first wallet is untouched');
-    // The same wallet with a new password is saved in the same place, and no older copy is kept.
-    assert.equal((await kv('vault:wone1', 'PUT', locked(A, 'bb'))).status, 200);
-    assert.equal(read(path.join(data, 'wallets', 'wone1', 'wallet.json')).data, 'bb');
-    assert.deepEqual(readdirSync(path.join(data, 'wallets', 'wone1')), ['wallet.json']);
+    // Not even the same address, without the wallet's own proof: a program that isn't the wallet's window can't
+    // swap the file for one it made.
+    assert.equal((await kv('vault:wone1', 'PUT', locked(A, 'bb'))).status, 409);
+    assert.equal(read(path.join(data, 'wallets', 'wone1', 'wallet.json')).data, 'aa', 'untouched');
+    // A real wallet: a new password is saved in the same place only with a proof signed by its own first keys,
+    // and the file it replaces is kept beside the wallets.
+    const R = addressFor(WORDS), first = keysFor(WORDS, 0, 0);
+    assert.equal((await kv('vault:wreal5', 'PUT', locked(R))).status, 200);
+    assert.equal((await kv('vault:wreal5', 'PUT', { ...locked(R, 'bb'), proof: makeFileProof(first, R, 'cc') })).status, 409, 'a proof for another file doesn’t count');
+    assert.equal((await kv('vault:wreal5', 'PUT', { ...locked(R, 'bb'), proof: makeFileProof(keysFor(new Uint8Array(32).fill(5), 0, 0), R, 'bb') })).status, 409, 'nor one by other keys');
+    assert.equal((await kv('vault:wreal5', 'PUT', { ...locked(R, 'bb'), proof: makeFileProof(first, R, 'bb') })).status, 200);
+    const now = read(path.join(data, 'wallets', 'wreal5', 'wallet.json'));
+    assert.equal(now.data, 'bb'); assert.equal('proof' in now, false, 'the proof isn’t kept in the file');
+    assert.deepEqual(readdirSync(path.join(data, 'wallets', 'wreal5')), ['wallet.json']);
+    const replaced = readdirSync(data).filter(f => f.startsWith('replaced-wallet-'));
+    assert.equal(replaced.length, 1); assert.equal(read(path.join(data, replaced[0])).data, 'aa', 'the old file is kept');
+    // An older file only gets its network line written in: no proof needed, every other byte the same.
+    assert.equal((await kv('vault:wreal5', 'PUT', { ...locked(R, 'bb'), network: 'nostra-testnet-1' })).status, 200);
+    assert.equal((await kv('vault:wreal5', 'PUT', { ...locked(R, 'bb'), network: 'nostra-rehearsal-1' })).status, 409, 'but never changed after');
     // A watched address gives way to its own keys, or to another wallet.
     assert.equal((await kv('vault:wsee3', 'PUT', watched(C))).status, 200);
     assert.equal((await kv('vault:wsee3', 'PUT', locked(C))).status, 200);
@@ -106,8 +125,9 @@ test('the wallet list works in the desktop app as on the website: add, switch, r
   const realFetch = globalThis.fetch;
   try {
     const memory = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
-    globalThis.document = { querySelector: () => ({ content: 'desktop', dataset: { token } }) };
+    globalThis.document = { querySelector: () => ({ content: 'desktop', dataset: {} }) };
     globalThis.sessionStorage = memory(); globalThis.localStorage = memory();
+    globalThis.sessionStorage.setItem('nostra-session', token); // this window signed in earlier (see desktop/idb.js)
     globalThis.location = { reload() {}, origin: base };
     globalThis.fetch = (url, options) => realFetch(String(url).startsWith('/') ? base + url : url, options);
     const { host, DESKTOP } = await import('../ui/js/host.js');
@@ -146,10 +166,10 @@ test('the wallet list works in the desktop app as on the website: add, switch, r
     assert.equal((await host.loadVault()).address, A);
     assert.equal(await host.data('labels'), null);
     assert.deepEqual(read(path.join(data, 'wallets', second.id, 'labels.json')), { x: 'rent' });
-    // Saving over the open wallet with a different one is refused; a new password for the same one is saved.
+    // Saving over the open wallet with a different one is refused; the same one needs its own proof.
     await assert.rejects(host.saveVault(locked(B), true), /different wallet/);
-    await host.saveVault(locked(A, 'new'));
-    assert.equal(read(path.join(data, 'wallets', first, 'wallet.json')).data, 'new');
+    await assert.rejects(host.saveVault(locked(A, 'new')), /Only this wallet/);
+    assert.equal(read(path.join(data, 'wallets', first, 'wallet.json')).data, 'old');
     // Rename and remove.
     await host.renameWallet(second.id, 'Savings');
     assert.equal((await host.wallets()).list[1].name, 'Savings');
@@ -178,7 +198,8 @@ test('the desktop app is the website wallet: the copy is up to date, and the pag
   const data = mkdtempSync(path.join(TMP, 'data-'));
   const { base, page, stop } = await app(data);
   try {
-    assert.match(page, /<meta name="nostra-mode" content="desktop" data-token="[0-9a-f]{48}">/);
+    assert.match(page, /<meta name="nostra-mode" content="desktop">/);
+    assert.doesNotMatch(page, /data-token|[0-9a-f]{48}/, 'no token in the page');
     assert.doesNotMatch(page, /integrity=|importmap/);
     const csp = (await fetch(`${base}/`)).headers.get('content-security-policy');
     assert.match(csp, /connect-src 'self'/); assert.doesNotMatch(csp, /https?:/, 'nothing from outside');

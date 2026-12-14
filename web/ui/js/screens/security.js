@@ -82,8 +82,8 @@ export function security(tab = 'keys') {
       onSubmit($('#recf'), 'Signing with both keys…', async () => {
         $('#recout').innerHTML = ''; // the last result belongs to the last address
         const f = $('#recf'), b = f.b.value.trim(), problem = addressProblem(b); if (problem) throw new Error(problem);
-        const { nextNonce } = await node.account(me());
-        const r = await ask('recovery', { backup: b, days: Number(f.d.value), network: net().name, nonce: nextNonce });
+        const { nextNonce, generation } = await node.account(me());
+        const r = await ask('recovery', { backup: b, days: Number(f.d.value), network: net().name, nonce: nextNonce, generation: Number(generation ?? 0) });
         $('#recout').innerHTML = `<dl class="kv mt"><div><dt>This account</dt><dd class="mono">${esc(cut(r.address, 12, 8))} ${copyBtn(r.address, 'Copy address')}</dd></div><div><dt>Backup</dt><dd class="mono">${esc(cut(r.backup, 12, 8))} ${copyBtn(r.backup, 'Copy address')}</dd></div><div><dt>Waiting time</dt><dd>${r.days} days</dd></div><div><dt>Signed by</dt><dd>Both keys: ${kb(r.latticeSignature.length / 2)} + ${kb(r.hashSignature.length / 2)}</dd></div></dl>
           <div class="row gap"><button class="btn main" type="button" disabled>Send the recovery rule</button>${needs()}</div>`;
         $('#recf .say').textContent = 'Signed and checked here. Nothing was sent.';
@@ -111,7 +111,7 @@ export function security(tab = 'keys') {
         const all = [...Array(24).keys()], picks = [];
         while (picks.length < 3) picks.push(all.splice(crypto.getRandomValues(new Uint32Array(1))[0] % all.length, 1)[0]);
         picks.sort((x, y) => x - y);
-        $('#picks').innerHTML = picks.map(i => `<label>Word ${i + 1}<input name="w${i}" data-i="${i}" autocomplete="off" spellcheck="false" autocapitalize="none" required></label>`).join('');
+        $('#picks').innerHTML = picks.map(i => `<label>Word ${i + 1}<input name="w${i}" data-i="${i}" class="notranslate" translate="no" autocomplete="off" spellcheck="false" autocapitalize="none" required></label>`).join('');
         $('#chk .say').textContent = '';
       };
       choose(); $('#others').onclick = choose;
@@ -125,7 +125,7 @@ export function security(tab = 'keys') {
       onSubmit($('#showf'), 'Checking…', async () => {
         const { words } = await ask('phrase', { vault: state.vault, password: $('#showf').p.value });
         $('#showf').hidden = true; const box = $('#words'); box.hidden = false;
-        box.innerHTML = `<ol class="words mt">${words.map(w => `<li>${esc(w)}</li>`).join('')}</ol><div class="row gap"><button class="btn" id="hidew" type="button">Hide them</button><span class="hint" style="margin:0">They hide by themselves after 2 minutes.</span></div>`;
+        box.innerHTML = `<ol class="words mt notranslate" translate="no">${words.map(w => `<li>${esc(w)}</li>`).join('')}</ol><div class="row gap"><button class="btn" id="hidew" type="button">Hide them</button><span class="hint" style="margin:0">They hide by themselves after 2 minutes.</span></div>`;
         $('#hidew').onclick = () => { box.innerHTML = ''; box.hidden = true; $('#showf').hidden = false; $('#showf').reset(); };
         setTimeout(() => $('#hidew')?.click(), 120_000);
       });
@@ -151,7 +151,7 @@ export function security(tab = 'keys') {
         if (f.p1.value !== f.p2.value) throw new Error('The two new passwords are different.');
         const p = passwordProblem(f.p1.value); if (p) throw new Error(p);
         const { vault } = await ask('changePassword', { vault: state.vault, password: f.old.value, newPassword: f.p1.value });
-        await host.saveVault(vault); state.vault = vault; f.reset();
+        await host.saveVault(vault, false, await ask('fileProof', { data: vault.data })); state.vault = vault; f.reset();
         toast('Password changed. The wallet file is locked with the new one.', 'good');
       });
       $('#auto').onchange = async e => {
@@ -176,7 +176,7 @@ export function security(tab = 'keys') {
       $('#exp').onclick = () => { download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); };
       $('#drop').onclick = () => {
         if (document.querySelector('dialog[open]')) return; // one at a time
-        // The check is a typed phrase (founder, 7 Dec): no words from the 24-word backup are asked for here. The red
+        // The check is a typed phrase: no words from the 24-word backup are asked for here. The red
         // button stays off until "Delete my account" is typed; letter case and extra spaces don't matter.
         const PHRASE = 'Delete my account', same = v => v.trim().replace(/\s+/g, ' ').toLowerCase() === PHRASE.toLowerCase();
         const d = modal({
@@ -226,8 +226,9 @@ export function security(tab = 'keys') {
       $('#prep').onclick = async () => {
         const b = $('#prep'); b.disabled = true; $('#prepsay').innerHTML = '<span class="spin"></span> Making the next keys and signing with both current keys…';
         try {
-          const { nextNonce } = await node.account(me());
-          const r = await ask('keyChange', { network: net().name, nonce: nextNonce });
+          // This network's account: its count of key changes and whether it keeps the keys (both per network).
+          const { nextNonce, generation, keysStored } = await node.account(me());
+          const r = await ask('keyChange', { network: net().name, nonce: nextNonce, generation: Number(generation ?? 0), keysStored: Boolean(keysStored), height: Number(state.status?.height ?? 0), signer: me() });
           $('#prepsay').textContent = node.features.keyChange ? 'Signed and checked here. Nothing was sent: this wallet can’t send a key change yet.' : 'Signed and checked here. This node can’t accept key changes yet, so nothing was sent.';
           $('#change').innerHTML = `<dl class="kv mt"><div><dt>Keys</dt><dd>Generation ${r.from} → ${r.to}</dd></div><div><dt>New ML-DSA-65 key</dt><dd class="mono">${print(r.newLatticeKey)}</dd></div><div><dt>New SLH-DSA-SHA2-128s key</dt><dd class="mono">${print(r.newHashKey)}</dd></div><div><dt>Signed by</dt><dd>Both current keys: ${kb(r.latticeSignature.length / 2)} + ${kb(r.hashSignature.length / 2)}</dd></div></dl>
             <div class="row gap"><button class="btn main" type="button" disabled>Send the key change</button>${node.features.keyChange ? needs('Comes later') : needs()}</div>`;

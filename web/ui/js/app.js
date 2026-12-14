@@ -3,9 +3,9 @@ import { cut } from '../../core/money.js';
 import { $, $$, esc, eyes, icon, modal, nf, speed, toast, dropdowns } from './dom.js';
 import { ask, isUnlocked, lock, setAutoLock, setUnlocked, whenLocked } from './keys.js';
 import { idbGet } from './idb.js';
-import { DESKTOP, host, useAdapter } from './host.js';
+import { DESKTOP, PICKED, host, useAdapter } from './host.js';
 import { accountActs, accountName, forgetFaucet, go, here, isWatch, loadAccount, loadData, me, netChip, netName, netTag, network, node, onTest, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
-import { fileProblem } from '../../core/networks.js';
+import { fileNetwork, fileProblem, networkNamed, webChoices } from '../../core/networks.js';
 import { MAX_ACCOUNTS, NAME_MAX, defaultName, nextIndex, cleanName, nameTaken } from '../../core/accounts.js';
 import { readLink } from '../../core/money.js';
 import { applyTheme, effectiveTheme, setTheme } from './theme.js';
@@ -62,9 +62,10 @@ const foot = () => {
 const exTitle = () => `Every block and payment on the ${here().label.toLowerCase()}`;
 function explorerLinks() {
   const at = here().explorer;
-  $$('#explore, #sitelinks a.xpl').forEach(a => { a.style.display = at ? '' : 'none'; if (at) { a.href = `${at}/`; a.title = exTitle(); } });
+  // The label follows the network even where the link is hidden, so it is never another network's.
+  $$('#explore, #sitelinks a.xpl').forEach(a => { a.style.display = at ? '' : 'none'; a.title = exTitle(); if (at) a.href = `${at}/`; });
 }
-// The ways out to the rest of Nostra sit at the foot of the rail, just above the account box (founder, 7 Dec).
+// The ways out to the rest of Nostra sit at the foot of the rail, just above the account box.
 wire('.rail-foot', el => { if ($('#sitelinks')) return;
   const SITES = [[`${here().explorer || 'https://explorer.nostra.sh'}/`, 'Explorer', exTitle(), ic('search'), 'phone xpl'], ['https://nostra.sh', 'nostra.sh', 'The Nostra website', NMARK], ['https://docs.nostra.sh', 'Docs', 'Guides and how it works', ic('doc')], ['https://github.com/NostraPQ', 'GitHub', 'The open-source code', GH], ['https://x.com/NostraPQ', '@NostraPQ', 'Nostra on X', ic('x')]];
   el.insertAdjacentHTML('beforebegin', `<nav id="sitelinks" class="sitelinks" aria-label="Nostra"><div class="grp">Nostra</div>${SITES.map(([h, t, d, i, c]) => `<a class="ext${c ? ` ${c}` : ''}" href="${h}" rel="noopener" title="${d}" aria-label="${t}">${i}<span>${t}</span></a>`).join('')}</nav>`); });
@@ -95,7 +96,7 @@ function fold(slim = !document.documentElement.classList.contains('slim')) {
   try { slim ? localStorage.setItem(RAIL_KEY, 'slim') : localStorage.removeItem(RAIL_KEY); } catch { /* private mode */ }
   closeAcctMenu(); hideRailTip(); foldLabel();
 }
-// The rail's whole right edge is a handle (founder, 7 Dec): the rail follows the pointer 1:1 (a CSS variable, no
+// The rail's whole right edge is a handle: the rail follows the pointer 1:1 (a CSS variable, no
 // transition), the labels fade and slide with it, and on release it springs to folded or open: a quick flick decides
 // by its direction, a slow drag by which side of halfway it ends. Mouse, pen and touch (tablets); phones have the tab bar.
 function railGrip(g) {
@@ -171,7 +172,7 @@ function hideRailTip() {
   const tip = $('#tip'); if (tip?.classList.contains('railtip')) { tip.style.opacity = 0; tip.classList.remove('railtip'); }
 }
 function closeAcctMenu() { if (sheetOpen()) closeSheet(); }
-// Explorer: a button in the header, next to the night switch (founder, 7 Dec).
+// Explorer: a button in the header, next to the night switch.
 wire('#theme', el => { if (!$('#explore')) el.insertAdjacentHTML('beforebegin', `<a class="btn sm explore" id="explore" href="${here().explorer || 'https://explorer.nostra.sh'}/" rel="noopener" title="${exTitle()}">${icon('search')}<span>Explorer</span></a>`); });
 wire('#tabbar', el => { el.innerHTML = TABS.map(([k, t, i]) => `<a href="#/${k}" data-k="${k}">${icon(i)}<span>${t}</span></a>`).join(''); });
 wire('#menubtn', el => { el.onclick = () => { const open = document.body.classList.toggle('navopen'); el.setAttribute('aria-expanded', String(open)); el.textContent = open ? 'Close' : 'Menu'; }; });
@@ -294,8 +295,8 @@ function shell() {
     $('#acct').onclick = e => { e.stopPropagation(); openSheet(); };
   });
   wire('#hchip', el => { const open = Boolean(a) && !locked; el.hidden = !open; if (open) { el.innerHTML = `${sigil(a, 28)}<span class="chev" aria-hidden="true">${icon('down')}</span>`; el.setAttribute('aria-label', `Wallets: ${thisWallet()?.name ?? 'this wallet'}`); } });
-  // One status line under the account: watch wallets say so here, so the box needs no extra tag (founder, 7 Dec).
-  // (the line under the box is gone, founder 7 Dec: where the keys live is said in the Wallets sheet's header card)
+  // One status line under the account: watch wallets say so here, so the box needs no extra tag.
+  // (the line under the box is gone: where the keys live is said in the Wallets sheet's header card)
   wire('#mode', el => { el.hidden = true; el.textContent = ''; });
   const [, name = 'overview'] = location.hash.split('/');
   $$('#nav a, #tabbar a').forEach(el => (el.dataset.k === (name === 'tx' ? 'history' : name.split('?')[0]) ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current')));
@@ -312,8 +313,16 @@ async function openWallet(id, password = '') {
   else {
     const vault = await idbGet(`vault:${id}`); if (!vault) throw new Error('That wallet’s file couldn’t be read.');
     const saved = await idbGet(`data:${id}:accounts`).catch(() => null), seen = await idbGet(`data:${id}:network`).catch(() => '');
-    const info = await ask('open', { vault, password, account: saved?.main === vault.address ? saved.active ?? 0 : 0, seen });
-    await host.useWallet(id); await reopen();
+    // The choice is kept first: if it can't be saved, nothing has changed and the keys here stay the open wallet's.
+    // Only then are the new keys opened; a wrong password puts the choice back. If anything fails after the keys
+    // changed, they are locked, so the screen and the keys can never be two different wallets.
+    const before = state.wallets.current;
+    await host.useWallet(id);
+    let info;
+    try { info = await ask('open', { vault, password, account: saved?.main === vault.address ? saved.active ?? 0 : 0, seen }); }
+    catch (e) { await host.useWallet(before).catch(() => {}); throw e; }
+    try { await reopen(); if (state.vault?.address !== info.main) throw new Error('That wallet’s file changed while it was opening. Open it again.'); }
+    catch (e) { quietLock(); throw e; }
     state.info = info; state.active = info.account ?? 0; setUnlocked();
     toast(`${w.name} is open.`, 'good'); accountsChanged(); loadAccount().catch(() => {});
     return;
@@ -625,9 +634,15 @@ function offline(error, wrong = null, behind = '') {
       el.hidden = false; return;
     }
     if (wrong) { // the node, or the wallet file, is on another network: nothing is signed or sent, and there is no button to go on anyway
+      // On the website, a wallet file for another network it can switch to gets that switch here: "Use the testnet".
+      const its = !DESKTOP && wrong[2] ? webChoices().find(n => n.name === wrong[2] && n.id !== here().id) : null;
       el.innerHTML = `<div><b>${esc(wrong[0])}</b><span>${esc(wrong[1])}</span></div>
-        <div class="row">${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
+        <div class="row">${its ? `<button class="btn sm" type="button" data-use="${esc(its.id)}">Use the ${esc(its.label.toLowerCase())}</button>` : ''}${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
       el.querySelector('[data-retry]').onclick = () => check(); nodeForm(el);
+      el.querySelector('[data-use]')?.addEventListener('click', e => {
+        try { localStorage.setItem(PICKED, e.currentTarget.dataset.use); } catch { return toast('This browser can’t keep the choice.', 'bad'); }
+        location.reload();
+      });
       el.hidden = false; return;
     }
     if (!error) { el.hidden = true; return; }
@@ -652,9 +667,9 @@ async function check() {
     const quiet = Date.now() - lastTip.at > 10 * 60_000;
     // The node's network is read against this wallet's own list, and the open wallet file against the node's network
     // (core/networks.js). A file is for one network: on any other, nothing is signed or sent, and the notice says why.
-    const read = network(), mine = read.network && !read.problem ? fileProblem(state.vault, read.network, state.seen) : '';
+    const read = network(), mine = read.network && !read.problem ? fileProblem(state.vault, read.network, state.seen, state.info?.kind) : '';
     state.wrongNet = read.problem ? `${read.text} Nothing is signed or sent here.` : mine;
-    const wrong = read.problem ? ['This node is on another network', state.wrongNet] : mine ? ['This wallet is for another network', mine] : null;
+    const wrong = read.problem ? ['This node is on another network', state.wrongNet] : mine ? ['This wallet is for another network', mine, networkNamed(fileNetwork(state.vault, state.seen))?.name ?? ''] : null;
     // A node that is still reading the chain, or a private practice network, is said plainly: what shows may be old or not real.
     const practice = read.network?.kind === 'practice', catching = now.synced === false && !practice;
     const behind = catching ? ['This node is still catching up', `It is at block ${nf(now.height)} and is still reading the chain from other nodes. Balances and payments here may be out of date until it has caught up.`]

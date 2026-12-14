@@ -1,9 +1,10 @@
 // Tests for the newer wallet parts: accounts, the address book, payment requests, fees, history tools,
 // the exposure checker, the miner rule, recovery, wiping keys, and the server's website-mode protections.
+import { signIn } from './signin.js';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { decodePayment, keysAddress, signPayment, checkSignatures } from '../../../chain/payment.js';
@@ -14,6 +15,9 @@ import { groups, paymentLink, readLink } from '../core/money.js';
 import { feeFor, feeOptions, paymentSize, SIZES } from '../core/fees.js';
 import { filterPayments, paymentsCsv } from '../core/csv.js';
 import { classify } from '../core/exposure.js';
+import { NETWORKS } from '../core/networks.js';
+// These tests hold with the mainnet open or closed in the list.
+const MAIN_OPEN = Boolean(NETWORKS.mainnet.genesis && !NETWORKS.mainnet.hidden);
 import { shouldMine, timeToBlock } from '../core/minerule.js';
 import { checkRecovery, prepareRecovery } from '../core/recovery.js';
 
@@ -175,8 +179,9 @@ test('desktop mode: data files for the book and labels, watch-only wallets, and 
   const data = mkdtempSync(path.join(TMP, 'data-'));
   const { base, stop } = await app(['--data', data]);
   try {
-    const page = await (await fetch(`${base}/`)).text(), token = /data-token="([0-9a-f]+)"/.exec(page)[1];
+    const page = await (await fetch(`${base}/`)).text(), token = await signIn(base, data);
     assert.doesNotMatch(page, /importmap/);
+    assert.doesNotMatch(page, /data-token/);
     const local = (p, method = 'GET', body) => fetch(`${base}/local/${p}`, { method, headers: { 'x-nostra-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
     assert.equal(await (await local('data/book')).json(), null);
     assert.equal((await local('data/book', 'PUT', { value: [{ name: 'Alice', address: A }] })).status, 200);
@@ -193,3 +198,62 @@ test('desktop mode: data files for the book and labels, watch-only wallets, and 
     assert.equal((await (await local('settings', 'PUT', { mineWhen: 'nope' })).json()).mineWhen, 'always');
   } finally { stop(); rmSync(data, { recursive: true, force: true }); }
 });
+
+test('desktop networks: one network per run, its own folder, a closed mainnet refused, the choice kept for next time', { timeout: 40_000 }, async () => {
+  const data = mkdtempSync(path.join(TMP, 'nets-'));
+  try {
+    // A network with no first block in the list doesn't start: nothing can be signed for it.
+    if (!MAIN_OPEN) {
+      const closed = spawnSync(process.execPath, [path.join(APP, 'start.mjs'), '--no-open', '--network', 'mainnet', '--data', data], { encoding: 'utf8', timeout: 10_000 });
+      assert.equal(closed.status, 1);
+      assert.match(closed.stderr, /The mainnet isn’t open yet/);
+    }
+    assert.equal(spawnSync(process.execPath, [path.join(APP, 'start.mjs'), '--no-open', '--network', 'nope', '--data', data], { encoding: 'utf8', timeout: 10_000 }).status, 1);
+    // The rehearsal keeps its files in a folder of its own; the testnet stays in the app folder itself. A testnet
+    // wallet already here (one that changed keys there: generation 1) is never seen by the rehearsal run.
+    writeFileSync(path.join(data, 'wallet.json'), JSON.stringify({ type: 'nostra-wallet', version: 2, address: B, network: 'nostra-testnet-1', data: 'aa', kdf: {}, cipher: {} }));
+    const { base, stop } = await app(['--data', data, '--network', 'rehearsal']);
+    try {
+      const token = await signIn(base, data);
+      const local = (p, method = 'GET', body) => fetch(`${base}/local/${p}`, { method, headers: { 'x-nostra-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+      const hello = await (await local('hello')).json();
+      assert.equal(hello.network, 'rehearsal');
+      assert.equal(hello.data, path.join(data, 'rehearsal'));
+      assert.deepEqual(hello.networks.map(n => n.id).sort(), MAIN_OPEN ? ['mainnet', 'rehearsal', 'testnet'] : ['rehearsal', 'testnet'], 'a closed mainnet is not offered');
+      assert.equal(await (await local('vault')).json(), null, 'the testnet’s wallet file is not the rehearsal’s');
+      assert.equal((await local('vault', 'PUT', { type: 'nostra-watch', version: 1, address: A })).status, 200);
+      assert.ok(existsSync(path.join(data, 'rehearsal', 'wallet.json')), 'the wallet file is the rehearsal’s');
+      assert.equal(JSON.parse(readFileSync(path.join(data, 'wallet.json'), 'utf8')).address, B, 'and the testnet’s is untouched');
+      assert.equal(readFileSync(path.join(data, 'network.txt'), 'utf8').trim(), 'rehearsal', '--network is remembered');
+      assert.equal((await local('network', 'PUT', { id: 'mainnet' })).status, MAIN_OPEN ? 200 : 400, 'a closed network can’t be chosen; an open one can');
+      assert.equal((await local('network', 'PUT', { id: 'testnet' })).status, 200);
+      assert.equal(readFileSync(path.join(data, 'network.txt'), 'utf8').trim(), 'testnet', 'the next start opens on the testnet');
+      assert.equal((await fetch(`${base}/local/network`, { method: 'PUT', body: '{"id":"rehearsal"}' })).status, 403, 'no token, no change');
+    } finally { stop(); }
+    // Started plainly, it opens on the testnet chosen above, and the rehearsal isn't offered (only behind --network).
+    const plain = await app(['--data', data]);
+    try {
+      const token = await signIn(plain.base, data);
+      const local = (p, method = 'GET', body) => fetch(`${plain.base}/local/${p}`, { method, headers: { 'x-nostra-token': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+      const hello = await (await local('hello')).json();
+      assert.equal(hello.network, 'testnet');
+      assert.deepEqual(hello.networks.map(n => n.id).sort(), MAIN_OPEN ? ['mainnet', 'testnet'] : ['testnet'], 'no choice while only the testnet is open');
+      assert.equal((await local('network', 'PUT', { id: 'rehearsal' })).status, 400);
+    } finally { plain.stop(); }
+  } finally { rmSync(data, { recursive: true, force: true }); }
+});
+
+test('the network switch and "Copy the 24 words" are on the screens, with a closed network greyed out and no date', () => {
+  const read = f => readFileSync(path.join(APP, f), 'utf8');
+  const state = read('ui/js/state.js'), start = read('ui/js/screens/start.js'), settings = read('ui/js/screens/settings.js');
+  assert.match(state, /export function netSwitch\(/);
+  assert.match(state, /disabled>\$\{esc\(n\.label\)\}<small>opens next week<\/small>/, 'a network not open yet shows greyed out, "opens next week"');
+  assert.doesNotMatch(state + start + settings, /opens (on )?(Mon|Sun|Sat|Fri|\d|\w+ \d)|December|14 Dec/, 'never a date');
+  assert.match(start, /netSwitch\('netline'\)/, 'on the start screen');
+  assert.match(settings, /netSwitch\('netpick'\)/, 'in Settings');
+  assert.match(start, /Copy the 24 words/);
+  assert.match(start, /Paste them only into your own safe place/);
+  assert.match(start, /writeText\(' '\)[^\n]*60_000|60_000\)/, 'the clipboard is emptied after 60 seconds');
+  assert.doesNotMatch(start, /There is no "Copy words"/);
+});
+

@@ -2,11 +2,12 @@
 
 ## Code
 
-The files in `clavis/vendor/`, `web/clavis/vendor/` and `web/vendor/hashes/` are copied from the following open-source projects by Paul Miller (https://paulmillr.com). Only the import paths are changed, so browsers can load the files directly, and source map links are removed. Each project is released under the MIT licence. The original copyright headers are kept in the files, and each folder in `clavis/vendor/` holds the project's own `LICENSE`.
+The files in `clavis/vendor/`, `web/clavis/vendor/`, `web/vendor/hashes/` and `chain-1.0.0/vendor/` are copied from the following open-source projects by Paul Miller (https://paulmillr.com). Only the import paths are changed, so browsers can load the files directly, and source map links are removed. Each project is released under the MIT licence. The original copyright headers are kept in the files, and each folder in `clavis/vendor/` holds the project's own `LICENSE`.
 
 | Folders | Project | Version | Source | Licence |
 |---|---|---|---|---|
 | `clavis/vendor/post-quantum/`, `web/clavis/vendor/post-quantum/` | noble-post-quantum | 0.7.1 | https://github.com/paulmillr/noble-post-quantum | MIT |
+| `chain-1.0.0/vendor/ml-kem.js` | noble-post-quantum | 0.7.1 | https://github.com/paulmillr/noble-post-quantum | MIT |
 | `clavis/vendor/hashes/`, `web/clavis/vendor/hashes/`, `web/vendor/hashes/` | noble-hashes | 2.4.0 | https://github.com/paulmillr/noble-hashes | MIT |
 | `clavis/vendor/curves/`, `web/clavis/vendor/curves/` | noble-curves | 2.4.0 | https://github.com/paulmillr/noble-curves | MIT |
 

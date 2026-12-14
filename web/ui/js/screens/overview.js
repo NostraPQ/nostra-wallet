@@ -8,7 +8,7 @@ import { arm, disarm } from '../minerule.js';
 import { feedList, rememberFaucet } from './wallet.js';
 
 // "1,284.50316" → big whole part, small decimals
-// Balances on this screen always show four decimals, zeros included (quality, 9 Dec), so the banknote, "ready to
+// Balances on this screen always show four decimals, zeros included, so the banknote, "ready to
 // spend" and "waiting" line up and add up by eye. Each is cut to four decimals before it is shown.
 const CUT = 10000n, cut4 = units => { const v = BigInt(units); return v - (v % CUT); };
 const fixed4 = units => { const s = coins(units, 4); if (s.startsWith('<')) return s; const [w, p = ''] = s.split('.'); return `${w}.${p.padEnd(4, '0')}`; };
@@ -78,7 +78,7 @@ function engrave(card) {
     // Side by side the field runs on under the foil thread (the frame is open there), so nothing stops short of it.
     const fIn = !down && f ? f.left - b.left + f.width / 2 : fw;
     x.save(); paper(); x.beginPath(); x.rect(v(42.8), v(42.8), fIn - v(42.8), fh - v(85.6)); x.clip(); // inside the frame
-    // The whole field first (founder, 7 Dec: "more complex on the whole card"): two families of waved lines woven
+    // The whole field first: two families of waved lines woven
     // against each other across the paper, like the ground of a banknote, fading out behind the balance.
     { const x0 = v(42.8), x1 = fIn, y0 = v(42.8), y1 = fh - v(42.8), gap = v(7.5), amp = v(9);
       x.strokeStyle = tone('--g-paper'); x.lineWidth = 0.45;
@@ -116,13 +116,13 @@ function engrave(card) {
     }
     x.restore();
 
-    // Frame: a carved egg-and-dart moulding round the paper, closed beside the foil thread (founder, 7 Dec: model D).
+    // Frame: a carved egg-and-dart moulding round the paper, closed beside the foil thread.
     // Outside a heavy fillet and a row of beads and reels, inside eggs in their shells with darts between, a lighter
     // inner rule, and a patera in each corner block. It scales with the card (1, 0.8, 0.6 at 900 and 620px); the text
     // insets in style.css follow the same sizes. The plate and its picture have no frame.
     const rgb = tone('--key-rgb') || '84,70,140', ink = a => `rgba(${rgb},${a})`;
     const fill = tone('--key-fill') || '#f7f4fc', egg = tone('--key-egg') || ink(0.12);
-    // Side by side, the frame runs open into the foil thread (founder, 7 Dec): its right edge and right corner blocks
+    // Side by side, the frame runs open into the foil thread: its right edge and right corner blocks
     // lie past the cut at the thread's middle, so the top and bottom bands end inside the thread.
     const open = !down && f, fc = open ? f.left - b.left + f.width / 2 : fw, FW = open ? fc + cb0() + v(24) : fw;
     function cb0() { return v(40.2); }

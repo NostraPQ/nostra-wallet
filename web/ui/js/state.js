@@ -2,10 +2,10 @@
 import { coins } from '../../core/money.js';
 import { cleanAccounts } from '../../core/accounts.js';
 import { cleanBook } from '../../core/book.js';
-import { DEFAULT_NETWORK, NETWORKS, coinWord, fileNetwork, fileProblem, finalAt, hasFaucet, readNetwork, realCoins, signingNetwork } from '../../core/networks.js';
+import { DEFAULT_NETWORK, NETWORKS, anyNetwork, startNetwork, coinWord, fileNetwork, fileProblem, finalAt, hasFaucet, readNetwork, realCoins, signingNetwork } from '../../core/networks.js';
 import { esc, icon } from './dom.js';
 import { band } from './scene.js';
-import { host, node } from './host.js';
+import { DESKTOP, PICKED, host, node, pickedNetwork } from './host.js';
 
 export const state = {
   hello: null, // what the desktop app or website said about itself
@@ -65,7 +65,8 @@ export async function loadData() {
   state.seen = typeof seen === 'string' ? seen : '';
   // A wallet file from before files named their network gets its network written in now (see core/networks.js).
   // The line sits outside the lock, so no password is needed and the locked part stays byte for byte the same.
-  if (state.vault && !state.vault.network) {
+  // Not a file that may be a 24-word one: those work on any network, and keep no network line.
+  if (state.vault && !state.vault.network && !anyNetwork(state.vault)) {
     state.vault = { ...state.vault, network: fileNetwork(state.vault, state.seen) };
     host.saveVault(state.vault).catch(() => {}); // kept in memory either way; the next start tries again
   }
@@ -77,11 +78,17 @@ export const saveLabels = () => host.saveData('labels', state.labels);
 export const network = () => readNetwork(state.status);
 // The network to sign for: the wallet file's own, with this wallet's name and first block for it. Throws, with
 // words for the person, when the node is on another network. The node never chooses what is signed.
-export const net = () => signingNetwork(state.vault, state.status, state.seen);
+export const net = () => signingNetwork(state.vault, state.status, state.seen, state.info?.kind);
+// The network this copy was started on, before any node has answered: the desktop app's own (--network, or the one
+// chosen in Settings), the website's pick, else the one it starts on (the mainnet once open). Only an open network counts.
+export const ownNetwork = () => {
+  const n = NETWORKS[state.hello?.network || pickedNetwork() || startNetwork()];
+  return n?.genesis && !n.hidden ? n : NETWORKS[DEFAULT_NETWORK];
+};
 // The network a new wallet file is made for: the one the node is on, or this wallet's own while there is no answer.
 export function homeNetwork() {
   const read = network();
-  if (read.problem === 'none') return NETWORKS[DEFAULT_NETWORK].name;
+  if (read.problem === 'none') return ownNetwork().name;
   if (read.problem) throw new Error(`${read.text} A wallet can’t be made or opened on it.`);
   return read.network.name;
 }
@@ -93,12 +100,44 @@ export const explorerAt = path => { const at = network().network?.explorer; retu
 // Amounts show the number and the Nostra mark as the coin sign. The coin's unit is N, and the mark is read out as "N". On a test network a small tag says so.
 export const NM = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="N"><path fill="currentColor" d="M0 0H300V300H500V600H600V0H700V700H400V400H200V100H100V700H0Z"/></svg>';
 // The network the page speaks about: the node's, when it is one this wallet works with; until then this wallet's own.
-export const here = () => { const read = network(); return read.network && !read.problem ? read.network : NETWORKS[DEFAULT_NETWORK]; };
+export const here = () => { const read = network(); return read.network && !read.problem ? read.network : ownNetwork(); };
+
+// The network switch, Testnet | Mainnet: on the start screen and in Settings, the same on the web and the desktop.
+// A network that isn't open yet stays in view, greyed out, with when it opens. A desktop app started on the rehearsal
+// shows it too. The web wallet switches at once (the choice is kept in this browser); the desktop app opens on the
+// chosen network the next time it starts.
+export function netSwitch(id) {
+  const now = DESKTOP ? state.hello?.network : here().id;
+  const ids = ['testnet', 'mainnet', ...(DESKTOP && now === 'rehearsal' ? ['rehearsal'] : [])];
+  const open = n => Boolean(n.genesis && !n.hidden) && (DESKTOP ? (state.hello?.networks ?? []).some(x => x.id === n.id) : Boolean(n.web));
+  return `<div class="seg netswitch" id="${id}" role="group" aria-label="Network">${ids.map(i => NETWORKS[i]).map(n => open(n) || n.id === now
+    ? `<button type="button" data-n="${n.id}" aria-pressed="${n.id === now}">${esc(n.label)}</button>`
+    : `<button type="button" data-n="${n.id}" aria-pressed="false" disabled>${esc(n.label)}<small>opens next week</small></button>`).join('')}</div>`;
+}
+export async function pickNetwork(id) {
+  if (DESKTOP) {
+    await host.chooseNetwork(id);
+    return `Saved. Close the wallet and open it again: it opens on the ${(NETWORKS[id]?.label ?? id).toLowerCase()}.`;
+  }
+  try { localStorage.setItem(PICKED, id); } catch { throw new Error('This browser can’t keep the choice.'); }
+  location.reload();
+  return '';
+}
+// Wires a switch made by netSwitch: a press on another open network picks it.
+export function onNetSwitch(box, toast) {
+  box?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-n]'); if (!b || b.disabled || b.getAttribute('aria-pressed') === 'true') return;
+    try {
+      const said = await pickNetwork(b.dataset.n);
+      if (said) { for (const x of box.querySelectorAll('[data-n]')) x.setAttribute('aria-pressed', String(x === b)); toast(said, 'good'); }
+    } catch (err) { toast(err.message, 'bad'); }
+  });
+}
 // Real N only on mainnet. Everywhere else amounts carry a small tag with the network's name, so no test coin reads as real.
 export const onTest = () => !realCoins(here());
 export const testTag = () => onTest() ? `<span class="tag nt">${esc(here().label)}</span>` : '';
 // The network's name beside every screen's title: the same address has a balance of its own on each network
-// (quality, L3). The app shell keeps it current when the node's answer arrives (app.js: netState).
+//. The app shell keeps it current when the node's answer arrives (app.js: netState).
 export const netChip = () => `<span class="tag pnet${onTest() ? '' : ' real'}" title="${onTest() ? `${esc(here().title)}. Its N has no value.` : 'The Nostra mainnet. N here is real.'}">${esc(here().label)}</span>`;
 // The network's name beside the balance: the test tag, or "Mainnet" where N is real.
 export const netTag = () => testTag() || '<span class="tag mn">Mainnet</span>';
@@ -109,7 +148,7 @@ export const coinName = () => coinWord(here());
 export const finalHere = () => { const n = Number(state.network?.settled?.usual); return Math.max(finalAt(here()), Number.isInteger(n) && n > 0 && n <= 1000 ? n : 0); };
 // Whether this network has a season with node rewards (the testnet's Season 1). Never on mainnet.
 export const seasonHere = () => Boolean(here().season);
-export const amount = (units, digits = 8) => `<span class="amt">${coins(units, digits)}${NM}</span>`;
+export const amount = (units, digits = 8) => `<span class="amt notranslate" translate="no">${coins(units, digits)}${NM}</span>`;
 export { host, node };
 
 // One question per address at a time: a screen opening while the same answer is on its way waits for that one.

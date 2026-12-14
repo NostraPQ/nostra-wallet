@@ -1,5 +1,6 @@
 // Tests for the desktop app's server and miner, against a real node on this computer.
 // The node runs on the "instant" network from chain/, so blocks are found at once.
+import { signIn } from './signin.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,18 +22,22 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 
 async function withNode(run) {
   const folder = mkdtempSync(path.join(tmpdir(), 'nostra-wallet-test-'));
-  const api = 4390 + Math.floor(Math.random() * 50);
-  const node = await startNode({ network: NETWORKS.instant, port: api - 80, api, folder, log: () => {}, peers: [], threads: 1 });
+  // Ports are picked at random; one already taken by another program on this computer is skipped.
+  let api, node;
+  for (let tries = 0; !node; tries++) {
+    api = 4390 + Math.floor(Math.random() * 50);
+    try { node = await startNode({ network: NETWORKS.instant, port: api - 80, api, folder, log: () => {}, peers: [], threads: 1 }); }
+    catch (err) { if (err?.code !== 'EADDRINUSE' || tries >= 20) throw err; }
+  }
   try { await run(api); } finally { await node.close(); rmSync(folder, { recursive: true, force: true }); }
 }
 
-test('the miner is pluggable: scrypt works now, RandomX is listed for later', () => {
+test('the miner is pluggable: scrypt is the one method, and an unknown one is refused', () => {
   const list = describe();
-  assert.deepEqual(list.map(a => a.id), ['scrypt', 'randomx']);
+  assert.deepEqual(list.map(a => a.id), ['scrypt']);
   assert.equal(list[0].ready, true);
-  assert.equal(list[1].ready, false);
   const miner = new Miner({ node: createNode({ base: 'http://127.0.0.1:1/api' }) });
-  assert.throws(() => miner.start({ address: ADDRESS, threads: 1, algorithm: 'randomx' }), /RandomX/);
+  assert.throws(() => miner.start({ address: ADDRESS, threads: 1, algorithm: 'randomx' }), /Unknown mining method/);
   assert.throws(() => miner.start({ address: `0x${'7e'.repeat(20)}`, threads: 1 }), /0x and 64/);
 });
 
@@ -56,13 +61,14 @@ test('the desktop app serves only its own files, guards its local routes, and ke
   await withNode(async api => {
     const data = mkdtempSync(path.join(tmpdir(), 'nostra-wallet-data-'));
     const port = 4450 + Math.floor(Math.random() * 40);
-    const app = spawn(process.execPath, [path.join(APP, 'start.mjs'), '--no-open', '--port', String(port), '--data', data, '--node', `http://127.0.0.1:${api}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const app = spawn(process.execPath, [path.join(APP, 'start.mjs'), '--no-open', '--port', String(port), '--data', data, '--network', 'testnet', '--node', `http://127.0.0.1:${api}`], { stdio: ['ignore', 'pipe', 'pipe'] });
     try {
       await new Promise((resolve, reject) => { app.stdout.on('data', d => String(d).includes('http://') && resolve()); app.once('exit', reject); setTimeout(reject, 10_000); });
       const base = `http://127.0.0.1:${port}`;
       const page = await (await fetch(`${base}/`)).text();
-      const token = /data-token="([0-9a-f]+)"/.exec(page)?.[1];
-      assert.ok(token, 'the page carries the token for its own window');
+      assert.doesNotMatch(page, /data-token/, 'the page carries no token: anyone on this computer can load it');
+      const token = await signIn(base, data);
+      assert.match(token, /^[0-9a-f]{48}$/);
       assert.equal((await fetch(`${base}/ui/style.css`)).status, 200);
       assert.equal((await fetch(`${base}/chain/payment.js`)).status, 200);
       for (const blocked of ['/chain/README.md', '/start.mjs', '/ui/../start.mjs', '/chain/data/x.js', '/vendor/hashes/LICENSE', '/clavis/README.md']) {

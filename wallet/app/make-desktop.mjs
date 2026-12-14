@@ -6,7 +6,8 @@
 //
 // What it does:
 //   1. ui/, core/ and vendor/ become exact copies of the website wallet's (files gone there are removed here).
-//   2. ui/index.html is the website's page without its website-only parts (the integrity list, preloads, manifest).
+//   2. ui/index.html is the website's page without its website-only parts (the integrity list, preloads, manifest),
+//      and with the app's name alone as its title.
 //   3. ui/js/idb.js becomes desktop/idb.js, which keeps wallets as files; the website's own is kept as idb-web.js.
 //   4. ui/js/host.js: the wallet list works as on the website; only the app parts (settings, miner, hello) differ.
 //   5. chain/ and clavis/vendor/ in the project are compared with the copies the website serves.
@@ -37,7 +38,10 @@ function desktopPage(html) {
     .replace(/<script type="importmap">[\s\S]*?<\/script>\n?/, '')
     .replace(/<link rel="modulepreload"[^>]*>\n?/g, '')
     .replace(/<link rel="manifest"[^>]*>\n?/g, '')
-    .replace(/\s+integrity="[^"]*"/g, '');
+    .replace(/\s+integrity="[^"]*"/g, '')
+    // The app's window shows the page title as its own title: there it is the app's name, without the website's line.
+    .replace(/<title>[^<]*<\/title>/, '<title>Nostra Wallet</title>');
+  once(out, '<title>Nostra Wallet</title>', 'index.html, the title');
   need(!/integrity=|importmap|modulepreload/.test(out), 'index.html: an integrity value, import map or preload is still there.');
   // start.mjs looks for these exact tags (website mode adds the integrity values back from the files as they are).
   for (const tag of ['<link rel="stylesheet" href="ui/style.css">', '<link rel="stylesheet" href="ui/kit.css">', '<script type="module" src="ui/js/app.js"></script>']) once(out, tag, `index.html, ${tag}`);
@@ -96,24 +100,35 @@ async function wanted() {
   files.set('ui/js/idb-web.js', files.get('ui/js/idb.js'));
   files.set('ui/js/idb.js', await readFile(path.join(APP, 'desktop', 'idb.js')));
   files.set('ui/js/host.js', Buffer.from(desktopHost(files.get('ui/js/host.js').toString('utf8'))));
+  // The offline helper the website registers is its top sw.js. Website mode (start.mjs --web) serves
+  // this copy as /sw.js, so it is always the website's own, never an older one.
+  need(!files.has('ui/sw.js'), 'The website wallet has a ui/sw.js again; its offline helper is the top sw.js only.');
+  files.set('ui/sw.js', await readFile(path.join(WEB, 'sw.js')));
   // Licence notes for the copied hashing code stay in the desktop download.
   const licence = path.join(APP, 'vendor', 'hashes', 'LICENSE');
   if (!files.has('vendor/hashes/LICENSE') && existsSync(licence)) files.set('vendor/hashes/LICENSE', await readFile(licence));
   return files;
 }
 
-// The node and signature code are served from the project's own chain/ and clavis/vendor/. The website carries
-// copies of the files it needs: they must be the same, or the two wallets would sign or check differently.
+// The node and signature code are served from the project's own chain folders and clavis/vendor/. The website carries
+// copies of the files it needs: they must be the same, or the two wallets would sign or check differently. Its chain/
+// is a copy of one whole folder: the testnet's chain/ until the mainnet opens, then the mainnet release's folder
+// (start.mjs MAINNET_CHAIN), never a mix.
 async function sharedCode() {
-  const differs = [];
-  for (const [root, here] of [['chain', path.join(PROJECT, 'chain')], ['clavis/vendor', path.join(PROJECT, 'clavis', 'vendor')]]) {
+  const main = (await readFile(path.join(APP, 'start.mjs'), 'utf8')).match(/^const MAINNET_CHAIN = '([^']+)';/m)?.[1];
+  const differs = async (root, here) => {
+    const out = [];
     for (const [rel, file] of await tree(path.join(WEB, root))) {
       if (!rel.endsWith('.js')) continue;
       const mine = await readFile(path.join(here, rel)).catch(() => null);
-      if (!mine || !mine.equals(await readFile(file))) differs.push(`${root}/${rel}`);
+      if (!mine || !mine.equals(await readFile(file))) out.push(`${root}/${rel}`);
     }
-  }
-  return differs;
+    return out;
+  };
+  const chains = [];
+  for (const name of new Set(['chain', main].filter(Boolean))) chains.push(await differs('chain', path.join(PROJECT, name)));
+  const chain = chains.reduce((best, d) => (d.length < best.length ? d : best));
+  return [...chain, ...(await differs('clavis/vendor', path.join(PROJECT, 'clavis', 'vendor')))];
 }
 
 try {

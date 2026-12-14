@@ -7,11 +7,12 @@ import { ml_dsa65 } from '../../../clavis/vendor/post-quantum/ml-dsa.js';
 import { slh_dsa_sha2_128s } from '../../../clavis/vendor/post-quantum/slh-dsa.js';
 import { toHex } from '../../../chain/bytes.js';
 import { decodePayment, messageOf, signKeyChange } from '../../../chain/payment.js';
-import { feeFor, SIZES } from './fees.js';
+import { FEE_PER_KB, feeFor, SIZES } from './fees.js';
 import { keysFor, wipeKeys } from './phrase.js';
 
-// The lowest fee for a key change, priced by its size like every payment.
-export const keyChangeFee = keysStored => feeFor(keysStored ? SIZES.keyChange : SIZES.firstKeyChange);
+// The lowest fee for a key change, priced by its size like every payment, at its network's lowest per 1,000 bytes
+// (`perKB`: the network's `feePerKB` from core/networks.js; the mainnet's is ten times the testnet's).
+export const keyChangeFee = (keysStored, perKB = FEE_PER_KB) => feeFor(keysStored ? SIZES.keyChange : SIZES.firstKeyChange, perKB);
 
 // The exact bytes both signatures cover.
 // `network` is the network's name, or { name, genesis } to name its first block too (core/networks.js).
@@ -21,7 +22,7 @@ export const keyChangeMessage = (bytes, network) => messageOf(bytes, named(netwo
 // Builds and signs the request. `entropy` is the wallet's 24-word secret; the new keys come from the same words.
 // `keysStored` comes from the node's account route: if the chain doesn't keep the keys yet, the change carries them.
 // `expires` is the last block it may go into (0: never); pass the node's height plus about a day of blocks.
-export function prepareKeyChange({ entropy, generation, address, network, nonce, keysStored = generation > 0, fee = keyChangeFee(keysStored), expires = 0 }) {
+export function prepareKeyChange({ entropy, generation, address, network, nonce, keysStored = generation > 0, fee = keyChangeFee(keysStored, network?.feePerKB), expires = 0 }) {
   const current = keysFor(entropy, generation);
   const next = keysFor(entropy, generation + 1);
   // The secret halves of both key pairs are zeroed as soon as the request is signed.

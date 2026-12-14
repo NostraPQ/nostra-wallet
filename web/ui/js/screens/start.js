@@ -7,7 +7,7 @@ import { MIN_PASSWORD, passwordProblem } from '../../../core/password.js';
 import { cut } from '../../../core/money.js';
 import { $, $$, copyText, download, esc, eyes, icon, modal, nf, onSubmit, popList, toast } from '../dom.js';
 import { ask, isUnlocked, setUnlocked } from '../keys.js';
-import { accountActs, go, homeNetwork, host, importProblem, loadData, netName, node, reopen, shownAccounts, state, thisWallet } from '../state.js';
+import { accountActs, go, homeNetwork, host, importProblem, loadData, netName, netSwitch, node, onNetSwitch, reopen, shownAccounts, state, thisWallet } from '../state.js';
 import { lock } from '../keys.js';
 import { sigil } from '../sigil.js';
 import { addressProblem } from '../../../core/money.js';
@@ -28,7 +28,7 @@ async function opened(result) {
   const sameOne = state.vault?.address === result.vault.address && state.vault?.type !== 'nostra-watch';
   const other = state.replacing && !sameOne && state.vault?.type !== 'nostra-watch' ? state.vault : null; // "Forgot the password?" with another wallet's words
   try {
-    if (state.replacing && sameOne) await host.saveVault(result.vault, true);
+    if (state.replacing && sameOne) await host.saveVault(result.vault, true, await ask('fileProof', { data: result.vault.data }));
     else await host.addWallet(result.vault);
   } catch (e) { lock(); throw e; } // the keys just made are wiped again
   state.wallets = await host.wallets();
@@ -104,12 +104,8 @@ function wirePassword(form) {
 
 // The desktop app runs on one network at a time; with more than one open, the welcome screen names it and offers the
 // others for the next start (each network keeps its own wallet files).
-const netChoiceLine = () => {
-  const nets = host.kind === 'desktop' ? state.hello?.networks ?? [] : [];
-  if (nets.length < 2) return '';
-  const now = nets.find(n => n.id === state.hello.network);
-  return `<p class="sub fine" id="netline">On the ${esc((now?.label ?? '').toLowerCase())}. Open on another network next time: ${nets.filter(n => n !== now).map(n => `<button class="more" type="button" data-n="${esc(n.id)}">${esc(n.label)}</button>`).join(', ')}.</p>`;
-};
+// The network this wallet is on, and the switch to another (state.js: netSwitch).
+const netChoiceLine = () => `<div class="netrow"><span class="sub fine">Network</span>${netSwitch('netline')}</div>`;
 
 export function welcome() {
   const back = state.adding && state.vault ? thisWallet() : null;
@@ -118,15 +114,11 @@ export function welcome() {
     // Start the key worker once the screen is up and the page is quiet, so a new wallet's words appear at once.
     // On a slow link it waits for the page (and its pictures) to finish loading first, so it never competes with them.
     run() {
-      $('#netline')?.addEventListener('click', async e => {
-        const b = e.target.closest('[data-n]'); if (!b) return;
-        try { await host.chooseNetwork(b.dataset.n); } catch (err) { return toast(err.message, 'bad'); }
-        toast(`Saved. Close the wallet and open it again: it opens on the ${b.textContent.toLowerCase()}.`, 'good');
-      });
+      onNetSwitch($('#netline'), toast);
       const warm = () => setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => ask('ready').catch(() => {})), 1200); if (document.readyState === 'complete') warm(); else addEventListener('load', warm, { once: true }); },
     html: stage({ art: 'forum', alt: 'An engraved Roman forum with the Nostra N', tag: TAG(), site: true, la: back ? 'Arca nova' : 'Salve', en: back ? 'Add another wallet' : `The post-quantum wallet, ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}`,
       lead: back ? `It sits next to your other wallets ${host.kind === 'desktop' ? 'on this computer' : 'in this browser'}, with its own 24 words and its own password.` : 'Every payment carries two signatures, <span style="white-space:nowrap">ML-DSA-65</span> and <span style="white-space:nowrap">SLH-DSA</span>. Your keys never leave this device.',
-      // Adding next to an open wallet: the four ways in, as tiles, inside the app (founder, 7 Dec).
+      // Adding next to an open wallet: the four ways in, as tiles, inside the app.
       body: back ? `<p class="sub fine addback"><a class="more" href="#/back">${icon('back')} Back to ${esc(back.name)}</a></p><nav class="addways" aria-label="Ways to add a wallet">${[
         ['create', 'plus', 'Make a new wallet', 'New 24 words and a password'], ['restore', 'key', 'Restore from 24 words', 'Bring back a wallet you already have'],
         ['import', 'doc', 'Open a wallet file', 'A copy saved from a Nostra wallet'], ['watch', 'eye', 'Watch an address', 'Follow it, with no keys here'],
@@ -142,11 +134,13 @@ export function welcome() {
 // runs in the worker in the background while they are written down. The words live only in this screen: never in
 // storage, the address bar or the console, hidden until asked for, and wiped from the page and memory on leaving.
 const STEPS = ['Words', 'Check', 'Password'];
-// There is no "Copy words": the words go on paper only, never through the clipboard, where other apps can read them.
+// "Copy the 24 words" is there for people who keep them in their own safe place; paper stays the advice. Other apps
+// can read the clipboard, so it is emptied after 60 seconds where the browser allows it.
+let wordsClear = 0;
 
 export function create() {
   let words = [], step = 0, picks = [], shown = false, prep = null, keysReady = false, done = false;
-  const plates = fill => `<ol class="words plates" id="words" translate="no">${Array.from({ length: 24 }, (_, i) => `<li>${fill(i)}</li>`).join('')}</ol>`;
+  const plates = fill => `<ol class="words plates notranslate" id="words" translate="no">${Array.from({ length: 24 }, (_, i) => `<li>${fill(i)}</li>`).join('')}</ol>`;
   const mask = '<span class="mask" aria-hidden="true"></span>';
   const progress = () => `<ol class="flowsteps" aria-label="Step ${step + 1} of 3">${STEPS.map((t, i) => `<li class="${i < step ? 'done' : i === step ? 'on' : ''}"${i === step ? ' aria-current="step"' : ''}><b>${i < step ? '✓' : i + 1}</b>${t}</li>`).join('')}</ol>`;
   const keyLine = () => `<p class="sub fine keystate${keysReady ? ' ok' : ''}" role="status">${keysReady ? `${icon('check')} Your keys are ready.` : '<span class="spin"></span> Making your keys in the background…'}</p>`;
@@ -161,11 +155,17 @@ export function create() {
         <p class="sub paperline">${icon('doc')} Write them on paper, in this order. Don’t photograph them or keep them online.</p>
         <div class="wordsbox${shown ? '' : ' veiled'}">${plates(i => (shown ? `<span>${esc(words[i])}</span>` : mask))}
           ${shown ? '' : `<button class="btn main reveal" type="button" id="show">${icon('eye')} Show words</button>`}</div>
+        ${shown ? `<div class="copywords"><button class="btn sm" type="button" id="copyw">${icon('copy')} Copy the 24 words</button><p class="sub fine">Paste them only into your own safe place, never into a chat, an email or a website. The clipboard is cleared after 60 seconds.</p></div>` : ''}
         <p class="sub fine warnline">Anyone with these words owns the wallet. Nobody can give them back if they’re lost. Use them for Nostra only, never in another coin’s wallet.</p>
         <label class="check" style="margin-top:18px"><input type="checkbox" id="wrote" aria-label="I’ve written all 24 words on paper, in order."> I’ve written all 24 words on paper, in order.</label>
         <div class="row gap"><button class="btn main" id="next" disabled>Next</button><a class="btn" href="#/welcome">Cancel</a></div></div>`;
       $('#show')?.addEventListener('click', () => { shown = true; view(); $('#hide')?.focus(); });
       $('#hide')?.addEventListener('click', () => { shown = false; view(); $('#show')?.focus(); });
+      $('#copyw')?.addEventListener('click', async () => {
+        if (!(await copyText(words.join(' ')))) return toast('This browser blocked copying. Write the words on paper instead.', 'bad');
+        toast('Copied. The clipboard is cleared in 60 seconds.', 'good');
+        clearTimeout(wordsClear); wordsClear = setTimeout(() => navigator.clipboard?.writeText(' ').catch(() => {}), 60_000);
+      });
       $('#wrote').onchange = e => { $('#next').disabled = !e.target.checked; };
       $('#next').onclick = () => {
         step = 1; shown = false;
@@ -215,7 +215,7 @@ export function restore() {
     bare: true,
     html: stage({ art: 'sundial', alt: 'An engraved sundial with a keyhole', tag: TAG(), la: 'Restitutio', en: 'Bring back a wallet from its 24 words.', lead: `Type them in order, separated by spaces. Four letters of each word are enough.${state.replacing ? ' <b>If they are the saved wallet’s words, it gets the new password. Other words add another wallet, and nothing is deleted.</b>' : ''}`,
       body: `<form id="f">
-        <label>Your 24 words<textarea name="phrase" rows="4" autocomplete="off" spellcheck="false" autocapitalize="none" required></textarea></label>
+        <label>Your 24 words<textarea name="phrase" rows="4" class="notranslate" translate="no" autocomplete="off" spellcheck="false" autocapitalize="none" required></textarea></label>
         <p class="sub" id="count" style="margin-top:6px">0 of 24 words</p>
         <p class="sub fine" style="margin-top:6px">Only words that a Nostra wallet made belong here. Don’t type the words of a Bitcoin or Ethereum wallet.</p>
         <details style="margin-top:14px"><summary class="more">Changed your keys before?</summary><label style="margin-top:12px">Key changes made with this wallet<input type="number" name="generation" min="0" max="999" value="0"></label><p class="sub" style="margin-top:6px">Leave this at 0 unless you changed this wallet’s keys, for example with the terminal wallet.</p></details>

@@ -1,13 +1,15 @@
+<p align="center"><img src="banner.png" alt="nostra-wallet: the post-quantum wallet, for the web and the desktop" width="100%"></p>
+
 # nostra-wallet
 
 The wallet for Nostra, a proof-of-work layer 1 where every payment needs two post-quantum signatures. This is the
 website wallet at [wallet.nostra.sh](https://wallet.nostra.sh) and the desktop app for Mac, Windows and Linux. Both
 are the same screens and the same code.
 
-**Testnet software.** Testnet N are worth nothing, and the code has had no outside review. See
-[SECURITY.md](SECURITY.md).
+**It opens on the mainnet, where coins are real.** The testnet, whose coins are worth nothing, is one press away. The
+code has had no outside review yet. See [SECURITY.md](SECURITY.md).
 
-Version 0.2.0. Node.js 22 or later, nothing else. No packages are installed: the few libraries it uses are copied in
+Version 1.0.0. Node.js 22 or later, nothing else. No packages are installed: the few libraries it uses are copied in
 and listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 The terminal wallet (`nostra wallet …`) lives with the node in
@@ -20,8 +22,8 @@ The terminal wallet (`nostra wallet …`) lives with the node in
   both and checks both on every payment it shows.
 - **A locked wallet file:** scrypt and AES-256-GCM. On the website it is kept in the browser, in the desktop app as
   a file on disk. Nothing with a key in it is ever sent anywhere.
-- **Send, receive, history,** one page per payment with its confirmations (seven are final), several wallets and
-  several accounts in each, an address book, watch-only wallets, private notes.
+- **Send, receive, history,** one page per payment with its confirmations (100 are final on the mainnet, seven on
+  the testnet), several wallets and several accounts in each, an address book, watch-only wallets, private notes.
 - **A failed request never leaves a dead end:** every screen says what went wrong in plain words and has a
   "Try again" button that really asks again.
 - **Key change:** an account can change both keys and keep its address. This wallet can prepare and check the
@@ -31,9 +33,10 @@ The terminal wallet (`nostra wallet …`) lives with the node in
 
 | Folder | What it is |
 |---|---|
-| `web/` | The website wallet: plain files, no build step. The same files wallet.nostra.sh serves |
+| `web/` | The website wallet, version 1.0.0: plain files, no build step. The same files wallet.nostra.sh serves, and `compare.mjs` checks that |
 | `wallet/app/` | The desktop app: a small local server (`start.mjs`), a miner engine (`miner/`, not shown in the screens of this version), the files that pack the downloads, and the tests |
-| `chain/` | The node's code. The desktop wallet uses it to sign and check, and its tests start a local node with it |
+| `chain-1.0.0/` | The mainnet node's code, from the 1.0.0 release, with only the paths to the signature code changed. The desktop wallet uses it to sign and check on the mainnet |
+| `chain/` | The testnet node's code. The desktop wallet uses it on the testnet, and its tests start a local node with it. Its `rules.js` still holds an early mainnet plan with a tail, which nothing uses: the mainnet's rules are in `chain-1.0.0/rules.js`, with no tail |
 | `clavis/vendor/` | The signature and hash code both wallets load |
 
 The desktop app's screens are not stored twice. `make-desktop.mjs` copies them from `web/` into `wallet/app/` and
@@ -46,8 +49,8 @@ node wallet/app/make-desktop.mjs     # once, and again after any change in web/
 node wallet/app/start.mjs            # opens the wallet in its own window
 ```
 
-It answers only on this computer (`127.0.0.1`) and uses the public testnet through `https://nostra.sh` unless you
-choose another node in Settings or with `--node http://127.0.0.1:4310`.
+It answers only on this computer (`127.0.0.1`). It opens on the mainnet through `https://explorer.nostra.sh`, or on the
+testnet with `--network testnet`, unless you choose another node in Settings or with `--node http://127.0.0.1:4210`.
 
 Other options: `--port 4198`, `--data <folder>` (where the wallet files are kept), `--no-open`.
 
@@ -58,7 +61,7 @@ node wallet/app/make-desktop.mjs
 cd wallet/app && npm test
 ```
 
-30 tests. They start a local node and the app, make wallets, send payments and check both signatures.
+56 tests. They start a local node and the app, make wallets, send payments and check both signatures.
 
 ## The website wallet
 
@@ -66,8 +69,24 @@ cd wallet/app && npm test
 loads its scripts through an import map with an integrity value for every file, so a changed file is refused by
 the browser.
 
-To compare this folder with the wallet that is online, take any file under `web/`, fetch the same path from
-`https://wallet.nostra.sh/` and compare the two.
+## Compare this folder with the wallet online
+
+```sh
+node compare.mjs
+```
+
+It downloads every file in `web/` from `https://wallet.nostra.sh` and compares the bytes. It also checks that every
+script the online page names is in this folder. If something differs, it lists the file with both SHA-256 values.
+
+To check one file by hand, for example the one that holds the keys and signs:
+
+```sh
+curl -s https://wallet.nostra.sh/ui/js/keys-worker.js | shasum -a 256
+shasum -a 256 web/ui/js/keys-worker.js
+```
+
+The two lines must start with the same 64 characters. When the online wallet is updated, this folder is updated
+with it. In the minutes between the two, the tool shows which files are new.
 
 ## Make the downloads
 

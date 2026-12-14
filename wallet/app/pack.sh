@@ -11,6 +11,9 @@ cd "$(dirname "$0")"
 # The screens are the website wallet's: copy them in first, so every download carries the wallet as it is now.
 node make-desktop.mjs >/dev/null && node make-desktop.mjs --check
 VERSION=$(node -p "require('./package.json').version")
+# The mainnet release's folder, as start.mjs names it (one line there)
+MAIN_CHAIN=$(sed -n "s/^const MAINNET_CHAIN = '\([^']*\)';.*/\1/p" start.mjs)
+[ -n "$MAIN_CHAIN" ] && [ -d "../../$MAIN_CHAIN" ] || { echo "start.mjs names no mainnet chain folder that exists ($MAIN_CHAIN)"; exit 1; }
 OUT="dist"; rm -rf "$OUT"; mkdir -p "$OUT"
 RT=".runtime/v$(node -p "require('./build/runtime.json').version")"
 if node build/get-runtime.mjs --check >/dev/null 2>&1; then echo "Carrying its own Node.js: yes ($RT)"; else RT=""; echo "Carrying its own Node.js: NO (run build/get-runtime.mjs first). These downloads need Node.js 22+ installed."; fi
@@ -25,6 +28,11 @@ add_app() {
   # blocks, and the signature code (clavis/vendor/, with its licence notes)
   mkdir -p "$1/chain" "$1/clavis"
   for f in ../../chain/*.js ../../chain/package.json; do cp "$f" "$1/chain/"; done
+  # The mainnet's and the rehearsal's node: the folder start.mjs names (MAINNET_CHAIN), with its own vendor/ (ml-kem
+  # and its licence), without its tests and saved blocks
+  mkdir -p "$1/$MAIN_CHAIN"
+  for f in "../../$MAIN_CHAIN"/*.js "../../$MAIN_CHAIN/package.json"; do cp "$f" "$1/$MAIN_CHAIN/"; done
+  cp -R "../../$MAIN_CHAIN/vendor" "$1/$MAIN_CHAIN/"
   cp -R ../../clavis/vendor "$1/clavis/"; cp ../../clavis/LICENSE ../../clavis/THIRD-PARTY.md "$1/clavis/"
   find "$1" -name .DS_Store -delete
 }
@@ -45,7 +53,9 @@ for os in windows linux; do
   same_time "$box/$os"
 done
 (cd "$box/windows" && zip -qrX - nostra-wallet) > "$OUT/nostra-wallet-$VERSION-windows.zip"
-(cd "$box/linux" && COPYFILE_DISABLE=1 tar -cf - nostra-wallet | gzip -n) > "$OUT/nostra-wallet-$VERSION-linux.tar.gz" # -n: no time in the file, so the same files give the same download
+# Owner and group are written as 0, so the archive doesn't carry the name of the computer's user who made it.
+(cd "$box/linux" && COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname '' --gname '' -cf - nostra-wallet | gzip -n) > "$OUT/nostra-wallet-$VERSION-linux.tar.gz" # -n: no time in the file, so the same files give the same download
+[ -z "$(tar -tvzf "$OUT/nostra-wallet-$VERSION-linux.tar.gz" | awk '$3 != "0" || $4 != "0"')" ] || { echo "The Linux archive names an owner. Not made."; rm -f "$OUT/nostra-wallet-$VERSION-linux.tar.gz"; exit 1; }
 
 # Mac: an app. Double-click it and the wallet opens in its own window.
 app="$box/mac/Nostra Wallet/Nostra Wallet.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

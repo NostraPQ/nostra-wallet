@@ -6,17 +6,10 @@ import { SCRYPT } from '../../../chain/rules.js';
 export const ALGORITHMS = {
   scrypt: {
     title: 'scrypt',
-    network: 'Testnet',
+    network: 'Every network',
     ready: true,
-    note: 'The testnet’s mining method. Memory-hard, runs on any computer.',
+    note: 'Mining uses scrypt, on every network. Memory-hard, runs on any computer.',
     hash: header => scryptSync(header, header, 32, SCRYPT),
-  },
-  randomx: {
-    title: 'RandomX',
-    network: 'Mainnet',
-    ready: false,
-    note: 'Mainnet will use RandomX. It needs a native RandomX library and chain support, so it comes later.',
-    hash: () => { throw new Error('RandomX isn’t built into this version yet.'); },
   },
 };
 

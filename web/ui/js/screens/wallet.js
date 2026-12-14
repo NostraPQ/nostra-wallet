@@ -2,7 +2,7 @@
 import { addressProblem, amountProblem, coins, cut, groups, isAddress, NOTE_MAX, paymentLink, readLink, toUnits } from '../../../core/money.js';
 import { addContact, checkRecipient, exportContacts, importContacts, markPaid, nameFor, removeContact, renameContact, searchBook, sortBook } from '../../../core/book.js';
 import { cleanLabel, filterPayments, paymentsCsv } from '../../../core/csv.js';
-import { FEE_PER_KB, feeFor, feeOptions, nodePerKB, paymentSize } from '../../../core/fees.js';
+import { fastTimes, feeFor, feeOptions, nodePerKB, paymentSize } from '../../../core/fees.js';
 import { signingFields } from '../../../core/node.js';
 import { spendable } from '../../../core/history.js';
 import { qrSvg } from '../../../core/qr.js';
@@ -146,7 +146,7 @@ document.addEventListener('click', e => { const tr = e.target.closest('tr[data-g
 document.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const tr = e.target.closest?.('tr[data-go],tr[data-ext]'); if (tr && e.target === tr) openRow(tr, e); });
 
 // The address in full, in groups of four, so it can be read and compared group by group.
-const fullAddress = a => `<div class="addr4" aria-label="${esc(a)}">${groups(a).split(' ').map((g, i) => `<span${i === 0 ? ' class="px"' : ''}>${esc(g)}</span>`).join('')}</div>`;
+const fullAddress = a => `<div class="addr4 notranslate" translate="no" aria-label="${esc(a)}">${groups(a).split(' ').map((g, i) => `<span${i === 0 ? ' class="px"' : ''}>${esc(g)}</span>`).join('')}</div>`;
 
 // What the address book says about the recipient, as a line under the To field and a note in the confirm screen.
 function recipientNote(to, { full = false } = {}) {
@@ -163,7 +163,7 @@ export function send(tab = 'pay') {
   if (tab === 'book') return addressBook();
   if (isWatch()) return watchOnly('Send', 'This wallet just watches an address. It has no keys here, so it can’t sign payments.');
   // Fees go by size: the node's price per 1,000 bytes times the size of this account's next payment.
-  const perKB = () => nodePerKB(state.status?.feePerKB); // the node's price, kept between the chain's lowest and 10 times it
+  const perKB = () => nodePerKB(state.status?.feePerKB, here().feePerKB); // the node's price, kept between the network's lowest and 10 times it
   const size = () => paymentSize(state.account);
   const fees = () => feeOptions({ size: size(), perKB: perKB() }, Number(state.status?.waiting ?? 0));
   const minFee = () => fees().normal;
@@ -182,7 +182,7 @@ export function send(tab = 'pay') {
       for (const b of $$('#speed button')) b.querySelector('small').textContent = '';
       return;
     }
-    $('#sum').innerHTML = `<dl class="kv slip"><div><dt>Spendable</dt><dd class="num">${N(left(0n))}</dd></div><div><dt>Amount</dt><dd class="num">${N(v)}</dd></div><div><dt>Fee, ${speedPick}<small>${kb(size())} at ${amount(perKB())} a KB${speedPick === 'fast' ? ', ×3 for a faster slot' : ''}</small></dt><dd class="num">${N(fe)}</dd></div><div class="tot"><dt>Total</dt><dd class="num">${N(v + fe)}</dd></div><div class="after"><dt>Left after</dt>${over ? '<dd class="num bad">More than you have</dd>' : `<dd class="num">${N(left(0n) - v - fe > 0n ? left(0n) - v - fe : 0n)}</dd>`}</div></dl>`;
+    $('#sum').innerHTML = `<dl class="kv slip"><div><dt>Spendable</dt><dd class="num">${N(left(0n))}</dd></div><div><dt>Amount</dt><dd class="num">${N(v)}</dd></div><div><dt>Fee, ${speedPick}<small>${kb(size())} at ${amount(perKB())} a KB${speedPick === 'fast' ? `, ×${fastTimes(state.status?.waiting ?? 0)} for a faster slot` : ''}</small></dt><dd class="num">${N(fe)}</dd></div><div class="tot"><dt>Total</dt><dd class="num">${N(v + fe)}</dd></div><div class="after"><dt>Left after</dt>${over ? '<dd class="num bad">More than you have</dd>' : `<dd class="num">${N(left(0n) - v - fe > 0n ? left(0n) - v - fe : 0n)}</dd>`}</div></dl>`;
     for (const b of $$('#speed button')) { const k = b.dataset.s; b.querySelector('small').textContent = coins(fees()[k]); }
   };
   const problem = text => { const s = $('#f .say'); s.textContent = text; s.className = text ? 'say bad' : 'say'; };
@@ -237,16 +237,16 @@ export function send(tab = 'pay') {
         // names the address and leaves the keys out (the short form), which is what the fee was priced for.
         const acct = await node.account(me()), fields = signingFields(acct, me());
         if (fe < feeFor(paymentSize(acct), perKB())) throw Object.assign(new Error('The fee for this payment changed. Nothing was signed. Close this and review it again.'), { final: true });
-        signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: on, height: Number(state.status?.height ?? 0) });
+        signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: on, height: Number(state.status?.height ?? 0), generation: Number(acct?.generation ?? 0), signer: me() });
       } catch (e) {
         d.busy = false; d.set(`${short}<div class="mt">${steps(null, true)}</div>`, `<p class="say bad">${esc(e.message)}</p><button class="btn" type="button" data-no>Close</button>${e.final ? '' : '<button class="btn main" type="button" data-again>Try again</button>'}`);
         d.foot.querySelector('[data-no]').onclick = () => d.close();
         const again = d.foot.querySelector('[data-again]'); if (again) again.onclick = sign; // nothing was signed, so asking again is safe
         return;
       }
-      const s = signed.view, ok = s.lattice.valid && s.hash.valid;
-      d.busy = false; d.title(ok ? 'Signed twice. Ready to send.' : 'A signature didn’t check out');
-      d.set(`${short}<div class="mt">${steps(s)}</div><p class="hint" style="margin-top:10px">Payment <span class="mono">0x${esc(cut(s.id, 10, 8))}</span>. Both signatures travel with it, and every node checks both.</p>`,
+      const s = signed.view, mine = s.from === me(), ok = s.lattice.valid && s.hash.valid && mine;
+      d.busy = false; d.title(ok ? 'Signed twice. Ready to send.' : mine ? 'A signature didn’t check out' : 'Signed by another address');
+      d.set(`${short}<dl class="kv"><div><dt>Signed by</dt><dd class="mono${mine ? '' : ' bad'}">${esc(cut(s.from, 10, 8))}</dd></div></dl>${mine ? '' : '<p class="say bad">These keys aren’t this account’s. Don’t send. Lock the wallet and open it again.</p>'}<div class="mt">${steps(s)}</div><p class="hint" style="margin-top:10px">Payment <span class="mono">0x${esc(cut(s.id, 10, 8))}</span>. Both signatures travel with it, and every node checks both.</p>`,
         `<p class="say" role="status"></p><button class="btn" type="button" data-no>Don’t send</button><button class="btn main" type="button" data-send ${ok ? '' : 'disabled'}>${icon('send')} Send payment</button>`);
       d.foot.querySelector('[data-no]').onclick = () => d.close();
       d.foot.querySelector('[data-send]').onclick = async () => {
@@ -288,7 +288,7 @@ export function send(tab = 'pay') {
           <div id="who2"></div>
           <label style="margin-top:14px">Amount<div class="inwrap"><input name="amt" inputmode="decimal" placeholder="0.0" autocomplete="off" required><button type="button" class="in-btn" id="max">Max</button></div></label>
           <div style="margin-top:14px"><span class="flabel">Fee</span><div class="seg speeds" id="speed" style="margin-top:6px"><button type="button" data-s="normal" aria-pressed="true">Normal <small></small></button><button type="button" data-s="fast" aria-pressed="false">Fast <small></small></button></div></div>
-          <p class="hint" id="feehint">Fees go by size: ${coins(FEE_PER_KB)} a KB, about ${coins(fees().normal, 4)} for this payment. When blocks are full, Fast is picked up sooner.</p>
+          <p class="hint" id="feehint">Fees go by size: ${coins(here().feePerKB)} a KB, about ${coins(fees().normal, 4)} for this payment. When blocks are full, Fast is picked up sooner.</p>
           <p class="hint" id="notehint" hidden></p>
           <p class="say" role="alert" aria-live="assertive"></p>
           <div class="row gap"><button class="btn main">${icon('check')} Review payment</button><button class="btn ghost" type="reset">Clear</button></div>
@@ -665,7 +665,7 @@ export function payment(id) {
     if (p?.height && $('#txout')?.hidden) $('#txout').hidden = false;
   };
   // One big card says everything about the payment: what it was, the amount, how settled it is, who paid whom and
-  // its id. Its links (explorer, copy link, send back) sit in the card's own top row (founder, 9 Dec), not in a box
+  // its id. Its links (explorer, copy link, send back) sit in the card's own top row, not in a box
   // below. Under it, boxes of their own: the private note, the signatures.
   const card = ({ kind, amt, line = '', rows, actions = '' }) => `<div class="sheet-h tx-head"><h3>${kind}</h3><span id="txtag"></span>${actions}</div>
     <div class="sheet-b">${amt}${line ? `<p class="sub tx-with">${line}</p>` : ''}<div class="tx-set" id="txset" aria-live="polite"></div><dl class="kv hx-kv txp-kv">${rows}</dl></div>`;

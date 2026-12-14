@@ -1,6 +1,8 @@
 // A tiny key-value store in IndexedDB, for website mode. It holds the locked wallet file (as locked as on desktop),
 // the address book, payment labels and account names. Nothing here is a key in the clear.
 const DB = 'nostra-wallet', STORE = 'kv';
+// The website has no desktop app to sign in to (the desktop store, wallet/app/desktop/idb.js, has).
+export const localToken = async () => '';
 let opening = null;
 const open = () => (opening ??= new Promise((yes, no) => {
   const r = indexedDB.open(DB, 1);

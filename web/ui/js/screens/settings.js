@@ -3,7 +3,7 @@
 // a short line on the left, its control or value on the right.
 import { $, copyBtn, download, esc, icon, nf, onSubmit, toast } from '../dom.js';
 import { autoLockMinutes, isUnlocked, lock, setAutoLock } from '../keys.js';
-import { accountActs, amount, go, here as netHere, host, isWatch, me, needs, node, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
+import { accountActs, amount, go, here as netHere, host, isWatch, me, needs, netSwitch, node, onNetSwitch, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
 import { sigil } from '../sigil.js';
 import { NAME_MAX, defaultName } from '../../../core/accounts.js';
 import { PICKED, useAdapter } from '../host.js';
@@ -26,6 +26,17 @@ const MINUTES = [1, 5, 10, 15, 30, 60];
 const mins = m => `${m} minute${m > 1 ? 's' : ''}`;
 
 // One row: the name (a <label> when it names a field), an optional line under it, and the control or value.
+// Node links: the networks whose nodes encrypt them (the mainnet's node code, which the rehearsal runs). The testnet's
+// nodes don't.
+const PROTECTED_LINKS = ['mainnet', 'rehearsal'];
+const LINKS = 'Encrypted (ChaCha20-Poly1305), with keys agreed by X25519 and ML-KEM-768 (post-quantum) together; each node proves its key with ML-DSA-65.';
+// Drawn for the network in use; redrawn by the screen once the node has said which network that is.
+const linksRow = () => {
+  const net = netHere(), on = PROTECTED_LINKS.includes(net.id), opts = { id: `links-${net.id}` };
+  return on
+    ? row('Links between nodes', `${LINKS} A node set to run without it still connects, unencrypted. Blocks and payments are checked the same either way.`, '<span class="tag ok">Live</span>', opts)
+    : row('Links between nodes', `The ${esc(net.label.toLowerCase())}’s nodes talk to each other unencrypted. On the mainnet the links are ${LINKS.charAt(0).toLowerCase()}${LINKS.slice(1)} Blocks and payments are checked the same either way.`, '<span class="tag wait">Mainnet</span>', opts);
+};
 const row = (name, text = '', control = '', { id = '', cls = '', field = '' } = {}) =>
   `<div class="set-r${cls ? ` ${cls}` : ''}"${id ? ` id="${id}"` : ''}><div class="set-t">${field ? `<label for="${field}">${name}</label>` : `<b>${name}</b>`}${text ? `<p>${text}</p>` : ''}</div>${control ? `<div class="set-c">${control}</div>` : ''}</div>`;
 // One group: the Latin word over the English name and a line, then its panels.
@@ -139,7 +150,7 @@ export function settings(to) {
         <div class="set-r set-foot"><p class="say" role="status"></p><div class="set-c"><button class="btn main">Save and connect</button></div></div>
       </form>` : ''}
       <div class="k-panel sheet set-p">
-        ${nets.length > 1 ? row('Network', `Each network has its own coins. The same 24 words give the same address on each, with a balance of its own. Testnet N are not real N.${desktop ? ' The wallet opens on the network chosen here, with that network’s own wallet files.' : ''}`, `<div class="seg" id="netpick" role="group" aria-label="Network">${nets.map(n => `<button type="button" data-n="${n.id}" aria-pressed="${n.id === netNow}">${esc(n.label)}</button>`).join('')}</div>`) : ''}
+        ${row('Network', `Each network has its own coins. The same 24 words give the same address on each, with a balance of its own. Testnet N are not real N.${desktop ? ' The wallet opens on the network chosen here, with that network’s own wallet files.' : ''}`, netSwitch('netpick'))}
         ${row('Connection', desktop ? '' : node.base.startsWith('/') ? `The node behind this website, at <span class="mono">${esc(location.origin + node.base)}</span>.` : `The ${esc(netHere().label.toLowerCase())} node, at <span class="mono">${esc(node.base)}</span>.`, '<span id="conntag"><span class="tag">Asking</span></span>', { cls: 'set-keep' })}
         <div id="conn" aria-live="polite"><div class="set-r set-d"><p class="loading"><span class="spin"></span> Asking the node…</p></div></div>
       </div>
@@ -152,7 +163,7 @@ export function settings(to) {
   const about = `<div class="k-panel sheet set-p">
       ${row('Payments', 'Every payment is signed twice, with lattice maths and with hash maths. Nodes refuse it unless both check out.', '<span class="set-v">ML-DSA-65 and SLH-DSA-SHA2-128s</span>')}
       ${row('Wallet file', 'Locked with your password. Each guess takes about a second.', '<span class="set-v">scrypt and AES-256</span>')}
-      ${row('Links between nodes', 'Planned to be post-quantum before mainnet.', '<span class="tag wait">Planned</span>')}
+      ${linksRow()}
       ${desktop ? row('Version', '', `<span class="set-v">${esc(state.hello?.version ?? '')}</span>`, { cls: 'set-d' }) : ''}
     </div>`;
 
@@ -236,18 +247,8 @@ export function settings(to) {
       $('#exp')?.addEventListener('click', () => { download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); });
       $('#locknow')?.addEventListener('click', () => lock());
       // The shortcut list is the one the ? key opens.
-      // Picking a network reloads the wallet on that network's node. A wallet file stays tied to its own network.
-      $('#netpick')?.addEventListener('click', async e => {
-        const b = e.target.closest('[data-n]'); if (!b || b.getAttribute('aria-pressed') === 'true') return;
-        if (desktop) {
-          // The desktop app runs one network at a time: the choice is kept and used when the wallet opens again.
-          try { await host.chooseNetwork(b.dataset.n); } catch (err) { return toast(err.message, 'bad'); }
-          for (const x of $('#netpick').querySelectorAll('[data-n]')) x.setAttribute('aria-pressed', String(x === b));
-          return toast(`Saved. Close the wallet and open it again: it opens on the ${b.textContent.toLowerCase()}.`, 'good');
-        }
-        try { localStorage.setItem(PICKED, b.dataset.n); } catch { return toast('This browser can’t keep the choice.', 'bad'); }
-        location.reload();
-      });
+      // Picking a network: the web wallet reloads on that network's node; the desktop app opens on it next time.
+      onNetSwitch($('#netpick'), toast);
       $('#keys')?.addEventListener('click', () => dispatchEvent(new KeyboardEvent('keydown', { key: '?' })));
       // The web wallet always uses the node behind its own website, so it has no node form.
       if ($('#nf')) onSubmit($('#nf'), 'Saving…', async () => {
@@ -261,6 +262,10 @@ export function settings(to) {
       });
     },
     // Each new block, and when the node comes back: the Connection box shows what the node says now.
-    async live() { await showConn?.(); },
+    async live() {
+      const links = document.querySelector('[id^="links-"]');
+      if (links && links.id !== `links-${netHere().id}`) links.outerHTML = linksRow();
+      await showConn?.();
+    },
   };
 }

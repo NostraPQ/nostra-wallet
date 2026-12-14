@@ -3,20 +3,17 @@
 import { createNode } from '../../core/node.js';
 import { webApi } from '../../core/networks.js';
 import { WebMiner } from './web-miner.js';
-import { idbDel, idbGet, idbSet } from './idb.js';
+import { idbDel, idbGet, idbSet, localToken } from './idb.js';
 import { walletName } from '../../core/accounts.js';
 
 const meta = document.querySelector('meta[name="nostra-mode"]');
 export const DESKTOP = meta?.content === 'desktop';
-const TOKEN = meta?.dataset.token ?? '';
 const PLACE = DESKTOP ? 'computer' : 'browser'; // where the wallets are kept, for messages
 
 async function local(path, method = 'GET', body) {
-  const r = await fetch(`/local/${path}`, { method, headers: { 'x-nostra-token': TOKEN, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
+  const r = await fetch(`/local/${path}`, { method, headers: { 'x-nostra-token': await localToken(), ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) });
   const answer = await r.json().catch(() => ({}));
-  if (r.status === 403 && !sessionStorage.getItem('nostra-reloaded')) { sessionStorage.setItem('nostra-reloaded', '1'); location.reload(); } // the app was restarted, so the page's token is old
-  if (r.ok) sessionStorage.removeItem('nostra-reloaded');
-  if (!r.ok) { const e = new Error(answer.error ?? 'The desktop app refused this.'); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(r.status === 403 ? 'This window isn’t signed in to the wallet app. Close it and open the wallet again from its icon.' : answer.error ?? 'The desktop app refused this.'); e.status = r.status; throw e; }
   return answer;
 }
 
@@ -129,14 +126,14 @@ export const host = DESKTOP ? {
   renameWallet: async (id, name) => { const w = structuredClone(await shelfNow()), e = w.list.find(x => x.id === id); if (!e) throw new Error(`That wallet isn’t ${DESKTOP ? 'on this computer' : 'in this browser'} any more.`); e.name = name; await keep(w); return e; },
   // The open wallet's locked file. Saving keeps it in the same place: a new password, or a restore of the same words.
   loadVault: async () => { const id = await cur(); return id ? idbGet(`vault:${id}`) : null; },
-  saveVault: async (vault, replace = false) => {
+  saveVault: async (vault, replace = false, proof = null) => {
     const w = structuredClone(await shelfNow()), e = w.list.find(x => x.id === w.current);
     if (!e) { await addWallet(vault); return { saved: true }; }
     const old = await idbGet(`vault:${e.id}`);
     // A locked file for a different address is never written over, even when asked to replace: only the same
     // wallet (a new password, or its own words restored) or a watched address may be. Others go in as another wallet.
     if (old && old.address !== vault.address && !isWatch(old)) throw new Error(`This ${PLACE} already has a different wallet here. Add it as another wallet instead.`);
-    await idbSet(`vault:${e.id}`, vault);
+    await idbSet(`vault:${e.id}`, DESKTOP && proof ? { ...vault, proof } : vault);
     e.kind = kindOf(vault); e.address = vault.address; await keep(w);
     return { saved: true };
   },
@@ -153,6 +150,8 @@ export const host = DESKTOP ? {
 // while there is nothing to pick (core/networks.js: webApi). The desktop app always asks its own /api.
 export const PICKED = 'nostra-network';
 const picked = () => { try { return DESKTOP ? '' : localStorage.getItem(PICKED) ?? ''; } catch { return ''; } };
+// The network the website was set to in Settings ('' for the usual one). The desktop app says its own in hello.
+export const pickedNetwork = picked;
 const apiBase = () => (DESKTOP ? '/api' : webApi(picked()));
 export let node = createNode({ base: apiBase() });
 export function useAdapter(adapter) { node = createNode({ base: apiBase(), adapter }); if (!DESKTOP) host.miner.node = node; }

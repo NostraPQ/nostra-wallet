@@ -7,6 +7,7 @@
 //   --node http://127.0.0.1:4310   the node to use (also changeable in Settings)
 //   --port 4198                    where the wallet is served on this computer
 //   --data <folder>                where the wallet files and settings are kept (default: the system's app-data folder)
+//   --network testnet              testnet, mainnet or rehearsal (default: the one chosen last, else the mainnet once open)
 //   --web                          website mode: no wallet file on disk and no desktop miner, like wallet.nostra.sh
 //   --no-open                      don't open a window
 import { spawn } from 'node:child_process';
@@ -16,22 +17,25 @@ import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'no
 import http from 'node:http';
 import { homedir, platform } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createNode, ADAPTERS, DEFAULT_ADAPTER } from './core/node.js';
+import { DEFAULT_NETWORK, NETWORKS, startNetwork } from './core/networks.js';
 import { Miner } from './miner/engine.mjs';
 
 const APP = import.meta.dirname;
 const PROJECT = path.resolve(APP, '..', '..');
 // The node's code and the signature code sit next to the app in a download, and two folders up in the project.
 const beside = name => [path.join(APP, name), path.join(PROJECT, name)].find(dir => existsSync(dir)) ?? path.join(PROJECT, name);
-const CHAIN = beside('chain'), CLAVIS = beside('clavis');
-const VERSION = '0.2.0';
+const CLAVIS = beside('clavis');
+const VERSION = '1.0.0';
 
 const { values: options } = parseArgs({
   options: {
     node: { type: 'string' },
     port: { type: 'string', default: '4198' },
     data: { type: 'string' },
+    network: { type: 'string' },
     web: { type: 'boolean', default: false },
     'no-open': { type: 'boolean', default: false },
     app: { type: 'boolean', default: false }, // started by the double-click launchers: quits when its window is closed
@@ -49,12 +53,31 @@ function appData() {
   if (platform() === 'win32') return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'Nostra Wallet');
   return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'nostra-wallet');
 }
-const DATA = appData();
+const ROOT = appData();
+// The network this run is for, from the wallet's one list of networks (core/networks.js): its public node, the
+// ports of a node on this computer, and the name of the folder that node keeps its blocks in. Chosen with --network,
+// else the network chosen last (CHOSEN, a plain name, no keys), else the testnet.
+const CHOSEN = path.join(ROOT, 'network.txt');
+const chosen = options.network ?? ((await readFile(CHOSEN, 'utf8').catch(() => '')).trim() || startNetwork());
+const NET = NETWORKS[chosen];
+if (!NET || NET.kind === 'practice') { console.error(`There is no network called “${chosen}”. Use testnet, mainnet or rehearsal.`); process.exit(1); }
+// A network with no first block in the list isn't open yet: the app doesn't start on it, so nothing can be signed for it.
+if (!NET.genesis || NET.hidden) { console.error(`The ${NET.label.toLowerCase()} isn’t open yet. This wallet can join it once it starts. Use --network testnet until then.`); process.exit(1); }
+// Each network keeps its own wallets, settings and node: the testnet in the app folder itself (where they always
+// were), any other network in a folder of its own inside it (mainnet/, rehearsal/).
+const DATA = NET.id === DEFAULT_NETWORK ? ROOT : path.join(ROOT, NET.id);
+// The networks the app offers: those with a first block in the list (the mainnet once it starts). The rehearsal is
+// only for runs started with --network rehearsal: it is offered while the app runs on it, never otherwise.
+const OPEN = Object.values(NETWORKS).filter(n => n.genesis && !n.hidden && n.kind !== 'practice' && n.id !== 'local' && (n.id !== 'rehearsal' || NET.id === 'rehearsal'));
 const FILES = { vault: path.join(DATA, 'wallet.json'), settings: path.join(DATA, 'settings.json') };
-
-// The wallet uses the live testnet node (nostra-testnet-1) unless another is chosen. A node on this computer is a choice in Settings.
-const LOCAL_NODE = 'http://127.0.0.1:4310';
-const DEFAULTS = { node: 'https://nostra.sh', adapter: DEFAULT_ADAPTER, autoLock: 10, threads: 0, mineWhen: 'always' };
+// The node and signature code. The testnet keeps the chain code it runs on today; the mainnet and the rehearsal use
+// the mainnet release's folder. pack.sh reads this one line to put that folder in every download: at the freeze
+// it is the only line to change.
+const MAINNET_CHAIN = 'chain-1.0.0';
+const CHAIN = NET.id === DEFAULT_NETWORK ? beside('chain') : beside(MAINNET_CHAIN);
+// The wallet uses that network's public node unless another is chosen. A node on this computer is a choice in Settings.
+const LOCAL_NODE = `http://127.0.0.1:${NET.api}`;
+const DEFAULTS = { node: NET.node || `http://127.0.0.1:${NET.api}`, adapter: DEFAULT_ADAPTER, autoLock: 10, threads: 0, mineWhen: 'always' };
 const DATA_NAMES = ['book', 'labels', 'accounts', 'network']; // small files next to the wallet: no keys in them
 let settings = { ...DEFAULTS };
 
@@ -106,11 +129,32 @@ const miner = new Miner({ node: nodeFor(), log });
 
 class Problem extends Error { constructor(code, message) { super(message); this.code = code; } }
 
-const TOKEN = randomBytes(24).toString('hex');
-const sameToken = given => {
-  const a = Buffer.from(String(given ?? '')), b = Buffer.from(TOKEN);
+// The token the wallet's own window sends with every /local/ call. It is never put in the page (anyone on this
+// computer, another user too, can load the page). The window gets it once, by swapping a one-time sign-in code
+// from its address (POST /local/session). Codes are made only by this app for the window it opens, or for a program
+// that can read the launch key file, which only this computer user can (LAUNCH_FILE, mode 600).
+let TOKEN = randomBytes(24).toString('hex');
+const same = (given, want) => {
+  const a = Buffer.from(String(given ?? '')), b = Buffer.from(want);
   return a.length === b.length && timingSafeEqual(a, b);
 };
+const sameToken = given => same(given, TOKEN);
+const LAUNCH_KEY = randomBytes(24).toString('hex'), LAUNCH_FILE = path.join(DATA, '.launch-key');
+const codes = new Map(), usedCodes = new Set(), CODE_LIFE = 10 * 60_000;
+function newCode() {
+  const code = randomBytes(16).toString('hex');
+  codes.set(code, Date.now() + CODE_LIFE);
+  return code;
+}
+// A code works once. If a used code comes again, another program on this computer may have read the window's
+// address and signed in first: every window is signed out (a new token), and the wallet must be opened again.
+function swapCode(code) {
+  code = String(code ?? '');
+  const until = codes.get(code);
+  if (until && until > Date.now()) { codes.delete(code); usedCodes.add(code); return TOKEN; }
+  if (usedCodes.has(code)) { TOKEN = randomBytes(24).toString('hex'); log('A sign-in code was used twice. Every window was signed out: open the wallet again from its icon.'); }
+  return '';
+}
 
 const TYPES = { '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2' };
 // What may be served, and from where. Nothing else on disk is reachable.
@@ -141,8 +185,16 @@ async function readJson(request, most = 256 * 1024) {
 const local = {
   // The open window says it is still there every few seconds, and says goodbye when it closes (see the end of this file).
   'POST alive': async () => { seen(false); return { ok: true }; },
+  // The network the wallet opens on next time. This run stays on its network: each keeps its own wallets and node.
+  'PUT network': async request => {
+    const { id } = await readJson(request, 1024);
+    const net = OPEN.find(n => n.id === id);
+    if (!net) throw new Problem(400, 'That network isn’t open.');
+    await writeSafely(CHOSEN, `${net.id}\n`);
+    return { next: net.id, now: NET.id };
+  },
   'POST bye': async () => { seen(true); return { ok: true }; },
-  'GET hello': async () => ({ desktop: true, version: VERSION, platform: platform(), data: DATA, settings, adapters: Object.values(ADAPTERS).map(a => ({ name: a.name, title: a.title })) }),
+  'GET hello': async () => ({ desktop: true, version: VERSION, platform: platform(), data: DATA, settings, network: NET.id, networks: OPEN.map(n => ({ id: n.id, label: n.label })), adapters: Object.values(ADAPTERS).map(a => ({ name: a.name, title: a.title })) }),
   'GET vault': async () => {
     try { return JSON.parse(await readFile(FILES.vault, 'utf8')); } catch { return null; } // no wallet here yet
   },
@@ -237,6 +289,9 @@ async function setAside(file) {
   await rename(file, aside);
   return path.basename(aside);
 }
+// core/fileproof.js, loaded when first needed (it brings the signature code).
+let fileProof = null;
+const proofOk = async () => (fileProof ??= (await import('./core/fileproof.js')).checkFileProof);
 async function kvRoute(request, key) {
   const at = place(key);
   if (request.method === 'GET') return { value: await readJsonFile(at.file) };
@@ -258,7 +313,18 @@ async function kvRoute(request, key) {
   if (isLocked(old) && old.address !== value.address) throw new Problem(409, 'This place already holds a different wallet. Add the new one as another wallet.');
   // A watched address never takes the place of a locked wallet file.
   if (isLocked(old) && !isLocked(value)) throw new Problem(409, 'This place holds a locked wallet. A watched address can’t replace it.');
-  const vault = { ...value }; delete vault.replace;
+  const vault = { ...value }; delete vault.replace; delete vault.proof;
+  if (isLocked(old)) {
+    // An older file only gets its network line written in, outside the lock: every other byte stays the same.
+    const plain = v => JSON.stringify(Object.entries(v).filter(([k]) => k !== 'network').sort(([a], [b]) => (a < b ? -1 : 1)));
+    const stampOnly = !old.network && typeof vault.network === 'string' && plain(old) === plain(vault);
+    const unchanged = JSON.stringify(old) === JSON.stringify(vault);
+    if (!stampOnly && !unchanged) {
+      if (!(await proofOk())(value.proof, old.address, vault.data)) throw new Problem(409, 'Only this wallet, opened with its password or its 24 words, can replace its file. Nothing was changed.');
+      // The file it replaces is kept beside it, so nothing is ever lost by a write.
+      await writeSafely(path.join(DATA, `replaced-wallet-${stamp()}-${randomBytes(2).toString('hex')}.json`), JSON.stringify(old, null, 2));
+    }
+  }
   await writeSafely(at.file, JSON.stringify(vault, null, 2));
   return { saved: true };
 }
@@ -338,9 +404,9 @@ async function preloads(map) {
 async function page() {
   // Read fresh each time, so an updated page never meets an older one kept in memory.
   const indexHtml = await readFile(path.join(APP, 'ui', 'index.html'), 'utf8');
-  // Only this app's own window can read the page, so only it learns the token for the desktop routes.
+  // The page carries no secret: the window signs in with the one-time code in its address (see newCode).
   const own = inline(indexHtml);
-  if (DESKTOP) return { html: indexHtml.replace('<meta name="nostra-mode" content="web">', `<meta name="nostra-mode" content="desktop" data-token="${TOKEN}">`), csp: csp(own) };
+  if (DESKTOP) return { html: indexHtml.replace('<meta name="nostra-mode" content="web">', '<meta name="nostra-mode" content="desktop">'), csp: csp(own) };
   const map = await integrity();
   const body = JSON.stringify({ imports: {}, integrity: map }), importmap = `<script type="importmap">${body}</script>`;
   const hash = `sha256-${createHash('sha256').update(body).digest('base64')}`;
@@ -368,6 +434,13 @@ const server = http.createServer(async (request, response) => {
     if (url.pathname.startsWith('/local/')) {
       const sub = decodeURIComponent(url.pathname.slice(7)), data = /^data\/([a-z]+)$/.exec(sub), kv = /^kv\/([a-z0-9:]{1,80})$/.exec(sub);
       const route = kv ? r => kvRoute(r, kv[1]) : data ? r => dataRoute(r, data[1]) : local[`${request.method} ${sub}`];
+      if (DESKTOP && request.method === 'POST' && sub === 'session') {
+        const token = swapCode((await readJson(request, 1024)).code);
+        return token ? send(200, { token }) : send(403, { error: 'Not allowed.' });
+      }
+      if (DESKTOP && request.method === 'POST' && sub === 'launch') {
+        return same((await readJson(request, 1024)).key, LAUNCH_KEY) ? send(200, { code: newCode() }) : send(403, { error: 'Not allowed.' });
+      }
       if (!DESKTOP || !route) return send(404, { error: 'Not here.' });
       if (!sameToken(request.headers['x-nostra-token'])) return send(403, { error: 'Not allowed.' });
       return send(200, await route(request));
@@ -408,7 +481,7 @@ function openWindow(url) {
   const browser = candidates.find(file => file && existsSync(file));
   const detached = { detached: true, stdio: 'ignore' };
   if (browser) {
-    spawn(browser, [`--app=${url}`, `--user-data-dir=${path.join(DATA, 'window')}`, '--window-size=1320,860', '--class=NostraWallet', '--no-first-run', '--no-default-browser-check', '--disable-extensions'], detached).unref();
+    spawn(browser, [`--app=${url}`, `--user-data-dir=${path.join(ROOT, 'window')}`, '--window-size=1320,860', '--class=NostraWallet', '--no-first-run', '--no-default-browser-check', '--disable-extensions'], detached).unref();
   } else if (platform() === 'darwin') spawn('open', [url], detached).unref();
   else if (platform() === 'win32') spawn('cmd', ['/c', 'start', '', url], detached).unref();
   else spawn('xdg-open', [url], detached).unref();
@@ -422,34 +495,49 @@ if (options.app) setInterval(() => { if (Date.now() > quitAt) quit(); }, 2000).u
 
 await loadSettings();
 miner.setNode(nodeFor());
-if (DESKTOP) await mkdir(DATA, { recursive: true, mode: 0o700 });
+if (DESKTOP) { await mkdir(DATA, { recursive: true, mode: 0o700 }); if (options.network) await writeSafely(CHOSEN, `${NET.id}\n`); }
 
 // When Settings names the node on this computer and nothing answers there, the wallet starts the node that comes
-// with it, connected to the testnet (nostra-testnet-1). Any other node is used as it is. The node's saved blocks live next to the wallet file, in node-testnet.
-const TESTNET_PEER = 'nostra.sh:4300';
+// with it, connected to the app's network. Any other node is used as it is. The node's saved blocks live next to the
+// wallet file, in a folder of their own per network (node-testnet).
+// The testnet's node joins the testnet's public node. The rehearsal's and the mainnet's dial their seeds by themselves
+// (seed1-3.nostra.sh) when given no --peer.
+const PEER = NET.node ? `${new URL(NET.node).host}:${NET.port}` : '';
 let ownNode = null;
 async function ensureNode() {
   if (!DESKTOP || options.node || settings.node !== LOCAL_NODE || !existsSync(path.join(CHAIN, 'start.js'))) return;
   try { await fetch(`${settings.node}/api/status`, { signal: AbortSignal.timeout(2000) }); return; } catch { /* nothing runs there yet */ }
-  ownNode = spawn(process.execPath, [path.join(CHAIN, 'start.js'), '--network', 'testnet', '--port', '4300', '--api', '4310', '--folder', path.join(DATA, 'node-testnet'), '--peer', TESTNET_PEER], { stdio: 'ignore' });
+  // The chain code that comes with the app must know this network (its list has no mainnet until the mainnet opens).
+  const known = await import(pathToFileURL(path.join(CHAIN, 'rules.js')).href).then(r => Boolean(r.NETWORKS?.[NET.id]), () => false);
+  if (!known) { log(`The node that comes with this wallet can’t join the ${NET.label.toLowerCase()} yet. Use a node that can, in Settings.`); return; }
+  ownNode = spawn(process.execPath, [path.join(CHAIN, 'start.js'), '--network', NET.id, '--port', String(NET.port), '--api', String(NET.api), '--folder', path.join(DATA, `node-${NET.id}`), ...(PEER ? ['--peer', PEER] : [])], { stdio: 'ignore' });
   ownNode.on('exit', () => { ownNode = null; }).on('error', error => { ownNode = null; log(`The node didn’t start: ${error.message}`); });
-  log(`Started a node on the testnet (nostra-testnet-1), connected to ${TESTNET_PEER}.`);
+  log(`Started a node on the ${NET.title} (${NET.name})${PEER ? `, connected to ${PEER}` : ''}.`);
 }
 process.on('exit', () => ownNode?.kill());
 await ensureNode();
-server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, '127.0.0.1', async () => {
   const url = `http://127.0.0.1:${PORT}/`;
+  // Written only once this app holds the port: a second start must find the running app's key, not replace it.
+  if (DESKTOP) await writeSafely(LAUNCH_FILE, `${LAUNCH_KEY}\n`);
   log(`Nostra wallet (${DESKTOP ? 'desktop' : 'website'} mode): ${url}`);
   log(`Node: ${settings.node}`);
+  log(`Network: ${NET.kind === 'main' ? 'Nostra mainnet' : NET.title} (${NET.name})`);
   if (DESKTOP) log(`Wallet files: ${DATA}`);
-  if (!options['no-open']) openWindow(url);
+  if (DESKTOP && options['no-open']) log(`Open it here (the link works once): ${url}?launch=${newCode()}`);
+  if (!options['no-open']) openWindow(`${url}?launch=${newCode()}`);
 });
 server.on('error', async error => {
   if (error.code === 'EADDRINUSE' && DESKTOP && !options['no-open']) {
     // The wallet is already running (a second double-click): show its window again instead of starting twice.
     const url = `http://127.0.0.1:${PORT}/`;
     const page = await fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.text()).catch(() => '');
-    if (page.includes('name="nostra-mode" content="desktop"')) { log('The wallet is already running. Opening its window.'); openWindow(url); setTimeout(() => process.exit(0), 300); return; }
+    if (page.includes('name="nostra-mode" content="desktop"')) {
+      // The running app's launch key file is this computer user's own: with it, the running app gives a sign-in code.
+      const key = (await readFile(LAUNCH_FILE, 'utf8').catch(() => '')).trim();
+      const code = key ? await fetch(`${url}local/launch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }), signal: AbortSignal.timeout(3000) }).then(r => (r.ok ? r.json() : {})).then(a => a.code ?? '').catch(() => '') : '';
+      log('The wallet is already running. Opening its window.'); openWindow(code ? `${url}?launch=${code}` : url); setTimeout(() => process.exit(0), 300); return;
+    }
   }
   console.error(error.code === 'EADDRINUSE' ? `Port ${PORT} is busy. The wallet may already be open, or choose another with --port.` : error.message);
   process.exit(1);

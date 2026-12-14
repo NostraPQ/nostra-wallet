@@ -1,6 +1,7 @@
 # Security
 
-Nostra is testnet software. Testnet N are worth nothing, and the code has had no outside review yet.
+The wallet opens on the mainnet, where coins are real. The code has had no outside review yet. Coins on the testnet are
+worth nothing.
 
 ## Reporting a problem
 
@@ -16,19 +17,26 @@ Bugs that don't put anyone's keys or coins at risk can go in a normal issue.
 
 Protected today:
 
-- The wallet file is locked with the password: scrypt, then AES-256-GCM. A file made with lighter settings is
-  locked again with the current ones the next time it is opened.
+- The wallet file is locked with the password: scrypt (N=2^17, r=8, p=1), then AES-256-GCM. Every 24-word wallet file
+  our versions have made uses these settings. A file made elsewhere with lighter settings still opens, and an ordinary
+  unlock doesn't change its settings in any of the three wallets (web, desktop, terminal). The web and desktop wallets
+  lock it again with the current settings when you bring it in with "Open a wallet file", if its password meets today's
+  rule, and when you change its password. The terminal wallet can't change a password: restore the 24 words there, and
+  the new file has the current settings.
 - While the wallet is unlocked, the keys live in a separate worker, away from the page. Locking ends the worker.
   Copies of secrets are wiped after use where JavaScript allows it.
 - Every payment is signed with ML-DSA-65 and SLH-DSA-SHA2-128s, and the wallet checks both signatures on every
   payment it shows. The signatures cover the network name and its genesis id.
 - The website loads every script through an import map with integrity values, sets a strict content security
-  policy with no inline scripts, and never sends the wallet file, the password or the 24 words anywhere.
-- The desktop app answers only on `127.0.0.1`, only to its own names, and its local routes need a token that only
-  its own window gets. Removing a wallet moves its file aside instead of deleting it.
+  policy whose only inline script is that import map, allowed by its hash, and never sends the wallet file, the password or the 24 words anywhere.
+- The desktop app answers only on `127.0.0.1`, only to its own names, and its local routes need a token. A
+  window gets it once, with a one-time code; the page itself carries no secret. Replacing a locked wallet file needs a
+  proof signed with that wallet's own keys, and the old file is kept. Removing a wallet moves its file aside instead of deleting it.
 
 Not protected yet:
 
+- **Never use a wallet file someone else gives you**, even if you have its password. Whoever made it can hold its keys
+  and take any coins you receive on it. No check in a wallet can prevent that.
 - **No outside review.**
 - **JavaScript can't promise that a secret is gone from memory.** The wallet wipes what it can and keeps keys in a
   worker, but a computer that is already taken over can read them.

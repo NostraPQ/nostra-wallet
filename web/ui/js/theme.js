@@ -1,4 +1,4 @@
-// Follows this device's own light or dark setting until a theme is picked (quality pass, 8 Dec). A pick is kept in
+// Follows this device's own light or dark setting until a theme is picked. A pick is kept in
 // this window's storage. (v2: a dark pick saved under the old key is not carried over.)
 const KEY = 'nostra-theme-v2';
 let picked = null; // this visit's pick, used only where storage is switched off
