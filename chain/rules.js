@@ -18,9 +18,9 @@ export const minFee = size => (BigInt(size) * FEE_PER_KB + 999n) / 1000n;
 // Mining rewards. `first` halves every `halving` blocks (never, if 0). Once the halved reward would be below
 // `tail`, every block pays `tail` forever.
 export const FLAT_REWARD = { first: REWARD, halving: 0, tail: 0n }; // the testnet: 10 coins a block, always
-// Mainnet, decided 5 December 2026: about 500 million coins from halvings every 4 years of 60-second blocks, then a
-// tail of 2 coins a block (about 1 million a year). The halvings reach 2 coins in their seventh era, after about
-// 492 million coins, and the tail takes over there. 118.91171993 coins = 500 million / (2 x 2,102,400).
+// Not the mainnet's reward: an early plan of 5 December 2026 that no network in this file uses. The mainnet started on
+// 14 December 2026 with halvings every 4 years, a quarter of each block's reward burned, and no tail. Its rules are in
+// chain-1.0.0/rules.js. 118.91171993 coins = 500 million / (2 x 2,102,400), the first reward before the burn.
 export const MAINNET_REWARD = { first: 500_000_000n * COIN / (2n * 2_102_400n), halving: 2_102_400, tail: 2n * COIN };
 
 export function rewardAt({ reward = FLAT_REWARD }, height) {
