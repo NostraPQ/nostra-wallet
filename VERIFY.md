@@ -10,11 +10,16 @@ page itself comes from our server, so it matters that the page is exactly the on
 - An independent watcher, running on GitHub and not on our wallet server, compares wallet.nostra.sh with the newest signed
   manifest every few minutes and alerts the team on any difference: https://github.com/NostraPQ/wallet-watch
 
-The release key:
+The release key, since 19 Dec 2026 (it signs 19b and every release after it):
 
-    ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL0ohIjKibpN7FQ+Pg2RUPSlDqxBwjmpftbR/uDt9nqT nostra-release
+    ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICYywIBcaTlz8xgkQLh7YPA0W45/y0uxY97+tvgKdjqn nostra-release-2026-12-19
 
-Fingerprint: `SHA256:6A4dlPKdqmh1Tqs47yC4I50Ixh0QFLd0h8b3umPZorY`
+Fingerprint: `SHA256:7tW0y2Qe8t+Oz/LzKRHGU/MNwFOZz1xHyi/wKHz81Wk`
+
+**Release key rotated on 19 Dec 2026.** The first key (`SHA256:6A4dlPKdqmh1Tqs47yC4I50Ixh0QFLd0h8b3umPZorY`) can no
+longer be used, so it was retired. It still counts for the four releases it signed (15b, 15c, 16a, 17a) and for nothing
+else: `allowed_signers` marks it valid only before 19 Dec 2026 and names those four manifests by their SHA-256, and the
+checker takes the old key for exactly those.
 
 ## Check it yourself
 
@@ -31,14 +36,17 @@ Take `check.mjs` and `allowed_signers` from https://github.com/NostraPQ/wallet-w
 
     node check.mjs --manifests https://raw.githubusercontent.com/NostraPQ/nostra-wallet/main/releases --signers allowed_signers
 
-`same 15c` (or the newest version) means every file you were served is the signed release. Anything else: don't type
+`same 19b` (or the newest version) means every file you were served is the signed release. Anything else: don't type
 your words, and tell us.
 
 **Just the signature of a manifest:**
 
-    ssh-keygen -Y verify -f allowed_signers -I nostra-release -n nostra-wallet-release -s wallet-15c.json.sig < wallet-15c.json
+    ssh-keygen -Y verify -f allowed_signers -I nostra-release -n nostra-wallet-release -s wallet-19b.json.sig < wallet-19b.json
 
-It must say `Good "nostra-wallet-release" signature for nostra-release with ED25519 key SHA256:6A4dlPKdqmh1Tqs47yC4I50Ixh0QFLd0h8b3umPZorY`.
+It must say `Good "nostra-wallet-release" signature for nostra-release with ED25519 key SHA256:7tW0y2Qe8t+Oz/LzKRHGU/MNwFOZz1xHyi/wKHz81Wk`.
+
+A release from before the rotation (15b to 17a) is checked at the time it was made, because the first key is retired:
+add `-O verify-time=20261218` to the command. It must then name the first key, `SHA256:6A4dlPKdqmh1Tqs47yC4I50Ixh0QFLd0h8b3umPZorY`.
 
 ## Good habits
 - Open the wallet by typing wallet.nostra.sh yourself. Nostra never asks for your 24 words: not by mail, Telegram or X.
