@@ -1,7 +1,7 @@
 // The website wallet's offline helper. It keeps a copy of the page and its files, so the wallet opens without a
 // connection (it can show the locked wallet and its address; sending needs the node). It never stores anything
 // from /api, and never touches the wallet file, which lives in IndexedDB.
-const CACHE = 'nostra-wallet-shell-v5';
+const CACHE = 'nostra-wallet-shell-v6'; // v6 (19c): drops every copy older versions kept
 const SHELL = ['/', '/ui/kit.css', '/ui/style.css', '/ui/buttons.js', '/ui/js/app.js', '/ui/js/boot-theme.js', '/ui/js/load.js', '/ui/fonts/geist.woff2', '/ui/fonts/instrument.woff2', '/ui/favicon.svg', '/ui/icon-192.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
@@ -38,7 +38,9 @@ self.addEventListener('fetch', e => {
     })());
     return;
   }
-  // Everything else (the page itself, pictures, fonts): network first, so updates arrive at once; the saved copy only
-  // when the network fails.
-  e.respondWith(net().catch(async () => (await caches.match(e.request, { ignoreSearch: true })) ?? (e.request.mode === 'navigate' ? caches.match('/') : Response.error())));
+  // Everything else (the page itself, the key worker, pictures, fonts): network first, so updates arrive at once; the saved
+  // copy only when the network fails. A file asked for by its version (?v=…, like the key worker) gets only the copy of that
+  // very version, never another one's (report WL-05, 20 Dec).
+  const exact = url.searchParams.has('v');
+  e.respondWith(net().catch(async () => (await caches.match(e.request, { ignoreSearch: !exact })) ?? (e.request.mode === 'navigate' ? caches.match('/') : Response.error())));
 });
