@@ -216,7 +216,8 @@ svg.ln{position:absolute!important;left:0;top:0;z-index:-1;display:block;width:a
 .tag.real{--face:#54468C;background:#54468C;color:#fff!important}
 /* The network beside each screen's title: small, on the title's middle, never on a line of its own unless it must. */
 h1 .tag.pnet{vertical-align:middle;margin:0 0 0 14px;position:relative;top:-.12em;white-space:nowrap}
-.netnote{margin:14px 2px 0;font:400 13px/1.45 var(--ui);color:var(--soft)}.netnote b{color:var(--head);font-weight:600}
+.netnote{margin:14px 2px 0;font:400 13px/1.45 var(--ui);color:var(--soft)}
+.netnote.bridgeline{margin-top:10px}.netnote b{color:var(--head);font-weight:600}
 :root[data-night] .tag.real{--face:#BEB2E8;background:#BEB2E8;color:#1E1833!important}
 .appfoot.slim .end.real{color:var(--head);font-weight:500}
 :root[data-night] .brand .hstat.down,:root[data-night] .brand .hstat.soon{background:#26232D!important;color:#CFCAD8}
@@ -783,8 +784,7 @@ h1 .tag.pnet{vertical-align:middle;margin:0 0 0 14px;position:relative;top:-.12e
   -webkit-mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.05) 16%,rgba(0,0,0,.18) 30%,rgba(0,0,0,.5) 42%,rgba(0,0,0,.88) 50%,#000 56%);mask-image:linear-gradient(90deg,transparent 0,rgba(0,0,0,.05) 16%,rgba(0,0,0,.18) 30%,rgba(0,0,0,.5) 42%,rgba(0,0,0,.88) 50%,#000 56%)}
 .vista>.scena img{display:block;width:100%;height:100%;object-fit:cover;object-position:100% 100%}
 .vista>.scena .lux{position:absolute;inset:0;mix-blend-mode:overlay;opacity:0;background:linear-gradient(104deg,transparent 40%,#fff 50%,transparent 60%) no-repeat;background-size:280% 100%;background-position:130% 0;
-  -webkit-mask:var(--art) 100% 100%/cover no-repeat;mask:var(--art) 100% 100%/cover no-repeat;animation:scena-lux 16s cubic-bezier(.45,.05,.4,1) 1.4s infinite}
-@keyframes scena-lux{0%{background-position:130% 0;opacity:0}6%{opacity:.9}40%{background-position:-30% 0;opacity:.9}46%,100%{background-position:-30% 0;opacity:0}}
+  -webkit-mask:var(--art) 100% 100%/cover no-repeat;mask:var(--art) 100% 100%/cover no-repeat}
 :root[data-night] .vista>.scena{mix-blend-mode:screen}
 :root[data-night] .vista>.scena img{filter:invert(1) hue-rotate(180deg) saturate(.8) brightness(.92)}
 /* Start screens: the same scene framed taller fills the stone panel, its steps fading before the notes underneath. */
@@ -1101,13 +1101,16 @@ svg.sigil{display:block;flex:none;width:40px;height:40px}
    2. The scene's light sweep moves its gradient with a transform on a layer of its own, instead of animating
       background-position, so the browser no longer repaints the whole plate on every frame of the sweep.
       Same gradient, same path, same timing: the band is 280% wide and slides from -83.57% to 19.29% of its own
-      width, which is where background-position 130% -> -30% put it. */
+      width, which is where background-position 130% -> -30% put it.
+      It passes once after the page has loaded, then its layer is gone (html.lit, scene.js): blending it over the
+      picture cost about 34 ms a frame on a computer without a graphics card. */
 #view>.page,#view>.stage{animation-duration:.18s}
-.vista>.scena .lux{background:none;overflow:hidden;animation-name:scena-lux-o}
+.vista>.scena .lux{background:none;overflow:hidden;animation:scena-lux-o 7.36s cubic-bezier(.45,.05,.4,1) 1.4s 1 both}
+html.lit .vista>.scena .lux{display:none}
 .vista>.scena .lux::before{content:"";position:absolute;top:0;bottom:0;left:0;width:280%;background:linear-gradient(104deg,transparent 40%,#fff 50%,transparent 60%);
-  transform:translateX(-83.5714%);animation:scena-lux-x 16s cubic-bezier(.45,.05,.4,1) 1.4s infinite;will-change:transform}
-@keyframes scena-lux-o{0%{opacity:0}6%{opacity:.9}40%{opacity:.9}46%,100%{opacity:0}}
-@keyframes scena-lux-x{0%{transform:translateX(-83.5714%)}40%,100%{transform:translateX(19.2857%)}}
+  transform:translateX(-83.5714%);animation:scena-lux-x 7.36s cubic-bezier(.45,.05,.4,1) 1.4s 1 both;will-change:transform}
+@keyframes scena-lux-o{0%{opacity:0}13.04%{opacity:.9}86.96%{opacity:.9}100%{opacity:0}}
+@keyframes scena-lux-x{0%{transform:translateX(-83.5714%)}86.96%,100%{transform:translateX(19.2857%)}}
 html.asleep .vista>.scena .lux,html.asleep .vista>.scena .lux::before{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){.vista>.scena .lux::before{animation:none}}
 /* ===== end of speed pass ===== */
@@ -1759,11 +1762,97 @@ html:not([data-theme]){background:var(--bg)}
 /* On a phone the start screens keep their form in the lower half, so this taller notice sits at the top, over the
    picture, and the form stays free. */
 @media (max-width:860px){.bare .offline.net{top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;max-height:42vh}}
+/* The open wallet is from the other network: a calm choice, in the app's own colours, not a fault. It steps aside
+   while a wallet is being made. */
+.offline.choice{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 28px;align-items:center;padding:20px 24px;border-radius:14px;background:var(--paper);color:var(--head);box-shadow:inset 0 0 0 1px var(--hair),inset 3px 0 0 var(--v4)}
+.offline.choice[hidden],body.adding .offline.choice{display:none}
+.offline.choice b{font:400 23px/1.2 "Instrument Serif",serif;letter-spacing:-.01em;color:var(--head)}
+.offline.choice .ch-t span{display:block;margin-top:6px;max-width:62ch;font-size:15px;line-height:1.5;color:var(--text)}
+.offline.choice .row{flex-wrap:wrap;gap:10px}
+:root[data-theme=dark] .offline.choice{background:#211c34;box-shadow:inset 0 0 0 1px #3a3255,inset 3px 0 0 var(--v4)}
+/* On the start screens it sits over the picture, so the password form stays free. */
+.bare .offline.choice{left:auto;right:20px;width:min(560px,54vw);grid-template-columns:minmax(0,1fr);box-shadow:inset 0 0 0 1px var(--hair),inset 3px 0 0 var(--v4),0 8px 28px #1e183326}
+.bare .offline.choice>.ch-t>span{display:block}
+@media (max-width:1100px){.offline.choice{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:860px){
+  .offline.choice{padding:18px 18px 16px;gap:12px}
+  .offline.choice b{font-size:21px}
+  .offline.choice .ch-t span{font-size:14.5px}
+  .offline.choice .row .btn{flex:1 1 200px;justify-content:center}
+  .bare .offline.choice{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;max-height:none}
+}
+/* An open wallet on the testnet says so on every screen. */
+.testline{display:flex;align-items:center;justify-content:space-between;gap:10px 20px;margin:12px 40px 0;padding:10px 12px 10px 18px;border-radius:12px;background:var(--v1);color:#1E1833;font:400 15px/1.4 var(--ui)}
+.testline[hidden],.bare .testline,body.adding .testline{display:none}
+.testline p{margin:0}.testline b{font-weight:600}.testline .btn{flex:none}
+:root[data-theme=dark] .testline{background:#372f58;color:#F2EFFA}
+@media (max-width:860px){.testline{margin:10px 16px 0;font-size:14px}}
+/* The network switch at the top of every screen: in the header, and on phones in a row of its own. */
+.netrow-top{display:none}
+.bar .netstate .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar .netstate{min-width:0}.bar .nettop{flex:none}
+.nettop .seg,.netrow-top .seg{background:var(--v1);border-radius:10px;padding:3px;gap:3px;overflow:visible}
+.nettop .seg button,.netrow-top .seg button{min-height:38px;padding:6px 14px;font-weight:500}
+:root[data-theme=dark] :is(.nettop,.netrow-top) .seg{background:#2A2442}
+:is(.nettop,.netrow-top) button[data-n=mainnet][aria-pressed=true]{background:#54468C!important;color:#fff!important}
+:is(.nettop,.netrow-top) button[data-n=testnet][aria-pressed=true]{background:#FBFAFD!important;color:#1E1833!important}
+.nettop[hidden],.bare :is(.nettop,.netrow-top),body.adding :is(.nettop,.netrow-top){display:none}
+@media (max-width:860px){
+  .nettop{display:none}
+  body:not(.bare):not(.adding) .netrow-top:not([hidden]){display:block;margin:10px 16px 0}
+  .netrow-top .seg{display:grid;grid-template-columns:1fr 1fr}
+  .netrow-top .seg button{justify-content:center;min-height:44px}
+  .testline{justify-content:center;margin-top:8px;padding:8px 14px;text-align:center}
+  .testline .btn{display:none} /* the switch is right above it */
+}
+/* The network at the top of a payment to confirm: the mainnet's coins are real, the testnet's aren't. */
+.paynet{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;padding:11px 16px;border-radius:10px;background:var(--v1);color:#1E1833;font:400 15px/1.4 var(--ui)}
+.paynet b{font-weight:600}
+.paynet.real{background:#54468C;color:#fff}
 /* The network switch (Testnet | Mainnet): a network not open yet stays in view, greyed out, with when it opens. */
 .netrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.netrow>.sub{margin:0}
+@media (max-width:860px){.netrow{justify-content:center}}
 .netswitch button[disabled]{cursor:default;opacity:.55}
 .netswitch button[disabled] small{margin-left:6px;font-size:11.5px}
 /* Copy the 24 words: the button and its warning under the words. */
 .copywords{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:12px}
 .copywords .btn{flex:none}
 .copywords p{flex:1 1 260px;margin:2px 0 0}
+
+/* ===== 15b (15 Dec): the start screens' picture whole, the name first on phones, a skip link (live UI audit U2, B4).
+   The picture is never cut by a straight edge: it is drawn whole (its own 1.25:1 frame, sized by the space it has), standing on
+   its floor at the bottom, and its edges fade into the page. The light sweep gets the same box and fades. On phones the stone
+   panel's header is shown at the top of the picture instead (scene.js draws it twice), so the first thing seen is the name. ===== */
+.stage:not(.close) .stage-scene.vista>.scena.alta{container-type:size;--ar:1.25;--fx:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);--fy:linear-gradient(transparent,#000 12%,#000 84%,transparent);-webkit-mask-image:none;mask-image:none}
+.stage:not(.close) .stage-scene.vista>.scena.alta img,.stage:not(.close) .stage-scene.vista>.scena.alta .lux{position:absolute;inset:auto auto 0 50%;translate:-50% 0;width:min(100cqw,100cqh * var(--ar))!important;height:min(100cqh,100cqw / var(--ar))!important;max-width:none!important;max-height:none!important;object-fit:fill!important}
+.stage:not(.close) .stage-scene.vista>.scena.alta img{-webkit-mask-image:var(--fx),var(--fy);-webkit-mask-composite:source-in;mask-image:var(--fx),var(--fy);mask-composite:intersect}
+.stage:not(.close) .stage-scene.vista>.scena.alta .lux{-webkit-mask:var(--art) 0 0/100% 100% no-repeat,var(--fx),var(--fy);-webkit-mask-composite:source-in,source-in;mask:var(--art) 0 0/100% 100% no-repeat,var(--fx),var(--fy);mask-composite:intersect}
+.stage-top-lead{display:none!important}
+@media (max-width:860px){
+  .stage:not(.close) .stage-scene>.stage-top-lead{display:flex!important;position:absolute!important;top:0!important;left:0!important;right:0!important;z-index:3;align-items:center;gap:10px;min-height:52px;padding:10px 20px 0!important;margin:0!important}
+  .stage:not(.close) .stage-top-lead .site{display:none}
+  .stage:not(.close) .stage-top-lead .tag{margin-left:auto}
+  .stage:not(.close) .stone-side>.stage-top{display:none!important}
+  /* No empty band between the name and the picture (head's review): the picture keeps its full width and its empty sky (the top
+     --sky of each tall frame, measured, a little left as air) slides up under the name bar, where only transparent pixels go out
+     of view. The picture's row is the height of what shows; the stone panel fills the rest of the screen. */
+  .stage-scene.vista:has(>.scena[data-scena=nummus]){--sky:.27}
+  .stage-scene.vista:has(>.scena[data-scena=claves]){--sky:.18}
+  .stage-scene.vista:has(>.scena[data-scena=horologium]){--sky:.3}
+  .stage-scene.vista:has(>.scena[data-scena=trutina]){--sky:.32}
+  #view .stage:not(.close){grid-template-rows:auto 1fr!important}
+  #view .stage:not(.close)>.stage-scene.vista{height:calc(52px + 100vw / 1.25 * (1 - var(--sky,.25)))!important}
+  #view .stage:not(.close) .stone-side{align-self:stretch}
+  .stage:not(.close) .stage-scene.vista>.scena.alta img,.stage:not(.close) .stage-scene.vista>.scena.alta .lux{width:100cqw!important;height:calc(100cqw / var(--ar))!important}
+}
+/* Keyboard: "Skip to the content" is the first stop (index.html), shown only while it has the focus (app.js moves the focus). */
+.skip{position:fixed;left:12px;top:12px;z-index:10000;display:inline-flex;align-items:center;min-height:44px;padding:0 18px;font:600 15px/1.2 var(--ui);color:#fff;background:var(--ink);text-decoration:none;border-radius:2px;transform:translateY(calc(-100% - 24px))}
+.skip:focus,.skip:focus-visible{transform:none;outline:3px solid var(--v3);outline-offset:3px}
+:root[data-theme=dark] .skip{color:var(--ink);background:#ECE9F4}
+
+/* ===== 15c (15 Dec): Send's earlier-payment lines, a short address never breaks inside (quality, 15a) ===== */
+#earlier .mono{white-space:nowrap}
+
+/* ===== 17a (17 Dec): no page noise (co-dev: noise only in banner pictures). The full-screen grain layer is hidden;
+   the pictures keep their own texture (.rail::before, .stone-side::before, .stage-scene::after) ===== */
+.grain{display:none!important}
