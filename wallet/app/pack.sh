@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the desktop wallet downloads in wallet/app/dist/, one for each kind of computer. Run it on a Mac after any change:
 #   sh wallet/app/pack.sh
-# Nothing is downloaded or uploaded here, and nothing is signed with a developer certificate (fine for the testnet).
+# Nothing is downloaded or uploaded here, and nothing is signed with a developer certificate.
 # The Mac and Windows downloads carry their own Node.js, so they open with a double-click and nothing has to be
 # installed. That runtime is fetched once, pinned and checked, by: node wallet/app/build/get-runtime.mjs
 # Without it the downloads are still made, but then they need Node.js 22 or newer on the computer that runs them.

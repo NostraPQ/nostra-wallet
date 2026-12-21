@@ -112,7 +112,7 @@ async function wanted() {
 
 // The node and signature code are served from the project's own chain folders and clavis/vendor/. The website carries
 // copies of the files it needs: they must be the same, or the two wallets would sign or check differently. Its chain/
-// is a copy of one whole folder: the testnet's chain/ until the mainnet opens, then the mainnet release's folder
+// is a copy of one whole folder, the mainnet release's
 // (start.mjs MAINNET_CHAIN), never a mix.
 async function sharedCode() {
   const main = (await readFile(path.join(APP, 'start.mjs'), 'utf8')).match(/^const MAINNET_CHAIN = '([^']+)';/m)?.[1];

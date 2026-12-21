@@ -56,7 +56,7 @@ function appData() {
 const ROOT = appData();
 // The network this run is for, from the wallet's one list of networks (core/networks.js): its public node, the
 // ports of a node on this computer, and the name of the folder that node keeps its blocks in. Chosen with --network,
-// else the network chosen last (CHOSEN, a plain name, no keys), else the testnet.
+// else the network chosen last (CHOSEN, a plain name, no keys), else the mainnet.
 const CHOSEN = path.join(ROOT, 'network.txt');
 const chosen = options.network ?? ((await readFile(CHOSEN, 'utf8').catch(() => '')).trim() || startNetwork());
 const NET = NETWORKS[chosen];
@@ -507,7 +507,7 @@ let ownNode = null;
 async function ensureNode() {
   if (!DESKTOP || options.node || settings.node !== LOCAL_NODE || !existsSync(path.join(CHAIN, 'start.js'))) return;
   try { await fetch(`${settings.node}/api/status`, { signal: AbortSignal.timeout(2000) }); return; } catch { /* nothing runs there yet */ }
-  // The chain code that comes with the app must know this network (its list has no mainnet until the mainnet opens).
+  // The chain code that comes with the app must know this network.
   const known = await import(pathToFileURL(path.join(CHAIN, 'rules.js')).href).then(r => Boolean(r.NETWORKS?.[NET.id]), () => false);
   if (!known) { log(`The node that comes with this wallet can’t join the ${NET.label.toLowerCase()} yet. Use a node that can, in Settings.`); return; }
   ownNode = spawn(process.execPath, [path.join(CHAIN, 'start.js'), '--network', NET.id, '--port', String(NET.port), '--api', String(NET.api), '--folder', path.join(DATA, `node-${NET.id}`), ...(PEER ? ['--peer', PEER] : [])], { stdio: 'ignore' });
