@@ -53,21 +53,25 @@ export const isAddress = a => !addressProblem(a);
 // Browsers only let websites open links that start with web+, so web+nostra: is read the same way.
 export const NOTE_MAX = 140;
 export const cleanNote = note => String(note ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, NOTE_MAX);
-export function paymentLink(address, amount, note = '') {
+// `network` ('mainnet' or 'testnet'): the one the coins are asked on. The same address is good on both, so a request says
+// which. Older wallets and the command line read the link as before.
+export function paymentLink(address, amount, note = '', network = '') {
   if (!isAddress(address)) throw new Error(addressProblem(address));
   const units = amount ? toUnits(amount) : null, n = cleanNote(note);
   const q = [units ? `amount=${coins(units).replaceAll(',', '')}` : '', n ? `note=${encodeURIComponent(n)}` : ''].filter(Boolean).join('&');
-  return q ? `nostra:${address}?${q}` : address;
+  return q ? `nostra:${address}?${q}${LINK_NETWORKS.includes(network) ? `&network=${network}` : ''}` : address;
 }
 
+const LINK_NETWORKS = ['mainnet', 'testnet'];
 export function readLink(input) {
   const s = String(input ?? '').trim();
   const m = /^(?:(?:web\+)?nostra:(?:\/\/)?)?(0x[0-9a-f]{64})(?:\?(.*))?$/.exec(s);
   if (!m) return null;
   const q = new URLSearchParams(m[2] ?? ''), amount = q.get('amount') ?? '';
   if (amount && toUnits(amount) === null) return null;
-  const note = cleanNote(q.get('note'));
-  return note ? { address: m[1], amount, note } : { address: m[1], amount };
+  const note = cleanNote(q.get('note')), network = q.get('network') ?? '';
+  if (network && !LINK_NETWORKS.includes(network)) return null; // for a network this wallet doesn't know: not read as one for this network
+  return { address: m[1], amount, ...(note && { note }), ...(network && { network }) };
 }
 
 // 0x1a2b 3c4d …: an address in groups of four, so it can be read aloud and compared.

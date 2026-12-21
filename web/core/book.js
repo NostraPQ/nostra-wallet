@@ -75,7 +75,9 @@ export function checkRecipient(book, address) {
   let best = null;
   for (const c of book) {
     const differs = difference(c.address, address);
-    const sameEnds = c.address.slice(0, 8) === address.slice(0, 8) && c.address.slice(-6) === address.slice(-6);
+    // The ends the lists show: 0x and 4 characters, … , 4 characters (cut(address, 6, 4)). A look-alike made to match only
+    // those must be caught too (report WL-08, 20 Dec): 8 characters are cheap to match by trying addresses.
+    const sameEnds = c.address.slice(0, 6) === address.slice(0, 6) && c.address.slice(-4) === address.slice(-4);
     if ((differs <= 8 || sameEnds) && (!best || differs < best.differs)) best = { contact: c, differs };
   }
   return best ? { kind: 'lookalike', ...best } : { kind: 'new' };

@@ -18,8 +18,13 @@
 //   cli          what a `nostra` command needs to join this network ('' : it is the one the command joins by itself)
 //   hidden       true: never offered or named as a choice, and refused if a node turns out to be on it
 //   feePerKB     the lowest fee its nodes take for each 1,000 bytes, in units (the chain's `feePerKB`)
-const network = (id, name, title, label, kind, genesis, { blockSeconds = 60, port = 4300, api = 4310, node = '', explorer = '', web = '', faucet = false, hidden = false, final = 7, season = false, cli = '', feePerKB = FEE_PER_KB } = {}) =>
-  Object.freeze({ id, name, title, label, kind, genesis, blockSeconds, port, api, node, explorer, web, faucet, hidden, final, season, cli, feePerKB });
+//   start        the time its first block could be made, in seconds since 1970 (the chain's `startTime`): with blockSeconds it
+//                says how high the chain can honestly be, so a node can't make up a height (core/trust.js)
+const network = (id, name, title, label, kind, genesis, { blockSeconds = 60, start = 0, port = 4300, api = 4310, node = '', explorer = '', web = '', faucet = false, hidden = false, final = 7, season = false, cli = '', feePerKB = FEE_PER_KB, anchor = null } = {}) =>
+  Object.freeze({ id, name, title, label, kind, genesis, blockSeconds, start, port, api, node, explorer, web, faucet, hidden, final, season, cli, feePerKB, anchor });
+
+// When each network's first block could be made (chain/rules.js START, REHEARSAL_START, MAINNET_START).
+const TESTNET_START = Date.UTC(2026, 11, 3) / 1000, REHEARSAL_START = Date.UTC(2026, 11, 9) / 1000, MAINNET_START = Date.UTC(2026, 11, 14, 14, 38, 5) / 1000;
 
 // The lowest fee for each 1,000 bytes: 0.0001 coins, and 0.001 on networks that run the mainnet's rules (the
 // mainnet and its rehearsal), so filling blocks with junk costs more there.
@@ -42,17 +47,21 @@ const TESTNET_EXPLORER = 'https://testnet.nostra.sh';
 const MAINNET_EXPLORER = 'https://explorer.nostra.sh';
 // The public node a desktop wallet names for mainnet (its own node still does the work).
 const MAINNET_NODE = 'https://explorer.nostra.sh';
+// A real block of each open network, deep in its chain when this version was made: the highest height a node may claim is
+// counted from it, not from the network's start, so the room a lying node gets stays about a day (core/trust.js,
+// report CL-13, 20 Dec 2026). Each version moves these up. mainnet 8300 = c01dc915…61fc, testnet 19400 = 29c3880c…b69d.
+const MAINNET_ANCHOR = Object.freeze({ height: 8300, time: 1797748969 }), TESTNET_ANCHOR = Object.freeze({ height: 19400, time: 1797747563 });
 
 export const NETWORKS = Object.freeze({
   testnet: network('testnet', 'nostra-testnet-1', 'Nostra testnet', 'Testnet', 'test', '881fecc45740a67df2500d23f90f1b94585047bb95a993954d31859586539826',
-    { node: 'https://nostra.sh', explorer: TESTNET_EXPLORER, web: TESTNET_API, faucet: true, season: true }),
+    { start: TESTNET_START, node: 'https://nostra.sh', explorer: TESTNET_EXPLORER, web: TESTNET_API, faucet: true, season: true, anchor: TESTNET_ANCHOR }),
   // Mainnet: real N, no faucet, no season, and a payment is final at 100 confirmations.
-  mainnet: network('mainnet', 'nostra-mainnet-1', 'Nostra', 'Mainnet', 'main', 'cb1732f5204bf3b933d01f6a96f822279ccd11bceceb9ca20cd7baae2af72967', { port: 4200, api: 4210, node: MAINNET_NODE, explorer: MAINNET_EXPLORER, web: MAINNET_API, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB }),
+  mainnet: network('mainnet', 'nostra-mainnet-1', 'Nostra', 'Mainnet', 'main', 'cb1732f5204bf3b933d01f6a96f822279ccd11bceceb9ca20cd7baae2af72967', { start: MAINNET_START, port: 4200, api: 4210, node: MAINNET_NODE, explorer: MAINNET_EXPLORER, web: MAINNET_API, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB, anchor: MAINNET_ANCHOR }),
   // A network with mainnet's rules and coins without value, for trying those rules out. Nothing on it is mainnet.
   // The wallet behaves on it as on mainnet (no faucet, no season, final at 100) and says that its coins are test coins.
-  rehearsal: network('rehearsal', 'nostra-rehearsal-1', 'Nostra mainnet rehearsal', 'Rehearsal', 'test', 'af15e895acec8e28cd2e50bbeb7d5a036d668eba87723c2b601eb82780aea7cf', { port: 4250, api: 4260, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB, cli: '--network rehearsal' }),
-  local: network('local', 'nostra-local', 'Nostra on this computer', 'Practice network', 'practice', 'ee08267e8e2ef29ee71f6d68151425989080a19cba4d1ee6b241c5c271e30897', { blockSeconds: 5, faucet: true, cli: '--network local' }),
-  instant: network('instant', 'nostra-instant', 'Nostra test', 'Practice network', 'practice', '4fa3727820a2d9d33460d1aa539b49c0851e08ec191514cbe627cbcb63c2734c', { faucet: true }),
+  rehearsal: network('rehearsal', 'nostra-rehearsal-1', 'Nostra mainnet rehearsal', 'Rehearsal', 'test', 'af15e895acec8e28cd2e50bbeb7d5a036d668eba87723c2b601eb82780aea7cf', { start: REHEARSAL_START, port: 4250, api: 4260, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB, cli: '--network rehearsal' }),
+  local: network('local', 'nostra-local', 'Nostra on this computer', 'Practice network', 'practice', 'ee08267e8e2ef29ee71f6d68151425989080a19cba4d1ee6b241c5c271e30897', { blockSeconds: 5, start: TESTNET_START, faucet: true, cli: '--network local' }),
+  instant: network('instant', 'nostra-instant', 'Nostra test', 'Practice network', 'practice', '4fa3727820a2d9d33460d1aa539b49c0851e08ec191514cbe627cbcb63c2734c', { start: TESTNET_START, faucet: true }),
 });
 
 export const DEFAULT_NETWORK = 'testnet';
@@ -75,6 +84,10 @@ export function webApi(picked, list = NETWORKS) {
   const on = open.find(n => n.id === picked) ?? open.find(n => n.id === startNetwork(list));
   return on?.web || '/api';
 }
+// A network picked on the website, as kept in the browser: its id and the day it was picked. The testnet counts only
+// on the day it was picked, so each new day the website opens where N is real. '' : nothing picked, no longer, or a
+// network the website can't be switched to.
+export const pickFor = (id, day, today, list = NETWORKS) => (!webChoices(list).some(n => n.id === id) || (!realCoins(list[id]) && day !== today) ? '' : id);
 // Real coins or not. Only a network on the list with kind 'main' has real N; anything else is said to be a test.
 export const realCoins = net => net?.kind === 'main';
 // Confirmations for a final payment on this network. Before the network is known, the default network's.
@@ -90,13 +103,17 @@ export const titleOf = name => networkNamed(name)?.title ?? (typeof name === 'st
 //           'genesis'  the name of a network on the list, but another first block: not that network
 //           'closed'   a network this version doesn't work with (hidden, or without a first block)
 //           'unknown'  not on the list
+//           'other'    a good network, but not the one this wallet is set to (`want`, its id)
 //           'none'     no status yet
-export function readNetwork(status) {
+// A private practice network is let through whatever is set: developers point a wallet at one, and a signature for it
+// is worth nothing anywhere else.
+export function readNetwork(status, want = '') {
   if (!status?.network) return { network: null, problem: 'none', text: '' };
   const net = networkNamed(status.network);
   if (!net) return { network: null, problem: 'unknown', text: `This node is on ${titleOf(status.network)}, a network this wallet doesn’t know.` };
   if (net.hidden || !net.genesis) return { network: net, problem: 'closed', text: 'This node is on a network that this version of the wallet doesn’t work with.' };
   if (status.genesis && status.genesis !== net.genesis) return { network: net, problem: 'genesis', text: `This node says it is on the ${spoken(net)}, but its first block is a different one. It is not the ${spoken(net)}.` };
+  if (want && net.id !== want && net.kind !== 'practice') return { network: net, problem: 'other', text: `This node is on the ${spoken(net)}, but this wallet is set to the ${spoken(NETWORKS[want])}.` };
   return { network: net, problem: '', text: '' };
 }
 
@@ -107,12 +124,13 @@ export function fileNetwork(vault, seen = '') {
   return typeof seen === 'string' && NAME.test(seen) ? seen : NETWORKS[DEFAULT_NETWORK].name;
 }
 
-// A wallet file with no network line: the command-line wallet writes these (one file for every network), and so
-// did this wallet before files named their network. One made from 24 words works on any network: its keys come from
-// the words and that network's count of key changes. `kind` is the unlocked file's ('phrase' or
-// 'keys'); before unlocking it isn't known, and the file is let through until it is. One that holds keys without
-// words (from before 0.3.1) keeps the old rule: the testnet, or the network this device first used it on.
-export const anyNetwork = (vault, kind = '') => vault?.type === 'nostra-wallet' && vault.version === 2 && !vault.network && kind !== 'keys';
+// One wallet, every network. A wallet made from 24 words has the same address on each network, so its file works on all
+// of them: its keys come from the words and from that network's own count of key changes. A watched address is the same
+// address everywhere too. Files from before this rule name one network in a plain line outside the lock; that line is
+// left as it is and not used for them, so no saved file has to be written again. `kind` is the unlocked file's ('phrase'
+// or 'keys'); before unlocking it isn't known, and the file is let through until it is. Only a file that holds keys
+// without words (from before 0.3.1) stays on one network: the one it names, else the testnet or where it was first used.
+export const anyNetwork = (vault, kind = '') => vault?.type === 'nostra-watch' || (vault?.type === 'nostra-wallet' && vault.version === 2 && kind !== 'keys');
 
 // Why this wallet file can't be used on this network, in words for the person. '' when it can.
 export function fileProblem(vault, net, seen = '', kind = '') {
@@ -120,18 +138,18 @@ export function fileProblem(vault, net, seen = '', kind = '') {
   if (anyNetwork(vault, kind)) return '';
   const made = fileNetwork(vault, seen);
   if (made === net.name) return '';
-  if (!vault.network && kind === 'keys') return `This wallet file holds keys without 24 words, from an older wallet, and works on ${article(made)} only. Nothing is signed or sent here. To use this network, make a 24-word wallet.`;
-  return `This wallet file is for ${article(made)}. This node is on ${article(net.name)}. Nothing is signed or sent here. To use the same 24 words on another network, restore the wallet from its words while connected to that network.`;
+  if (kind === 'keys') return `This wallet file holds keys without 24 words, from an older wallet, and works on ${article(made)} only. Nothing is signed or sent here. To use this network, make a 24-word wallet.`;
+  return `This wallet file is for ${article(made)}. This node is on ${article(net.name)}. Nothing is signed or sent here.`;
 }
 // A network in a sentence: the mainnet's title is "Nostra" alone, so it is said "the Nostra mainnet".
 const spoken = net => (net.kind === 'main' ? 'Nostra mainnet' : net.title);
 const article = name => { const n = networkNamed(name); return n ? `the ${spoken(n)}`.replace('the Nostra on', 'Nostra on') : titleOf(name); };
 
-// The network to sign for: always the file's own, with the list's name and first block. The node only has to be
-// on that same network. Anything else stops here, before a key is touched.
-export function signingNetwork(vault, status, seen = '', kind = '') {
+// The network to sign for: the one this wallet is set to (`want`), with the list's name and first block. The node has to
+// be on that same network: it never chooses what is signed. Anything else stops here, before a key is touched.
+export function signingNetwork(vault, status, seen = '', kind = '', want = '') {
   const stop = text => Object.assign(new Error(`${text} Nothing was signed.`), { final: true });
-  const read = readNetwork(status);
+  const read = readNetwork(status, want);
   if (read.problem === 'none') throw stop('The wallet doesn’t know yet which network the node is on.');
   if (read.problem) throw stop(read.text);
   const wrong = fileProblem(vault, read.network, seen, kind);

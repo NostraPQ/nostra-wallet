@@ -9,7 +9,9 @@ const cell = v => {
 const plain = units => coins(units).replaceAll(',', '').replace('−', '-');
 
 // mined: blocks this address mined ({ height, id, time, reward }), listed as type "mined" with the block id in the id column.
-export function paymentsCsv(payments, me, labels = {}, mined = []) {
+// credits: what the bridge's reserve paid in ({ lock, nUnits, paidAtBlock, paidAtTime, robinhoodTx }), type "bridge"; they
+// have no payment id, so the id column holds the lock's transaction on Robinhood Chain.
+export function paymentsCsv(payments, me, labels = {}, mined = [], credits = []) {
   const rows = [['time (UTC)', 'type', 'from', 'to', 'amount', 'fee', 'status', 'block', 'payment id', 'label']];
   const body = [];
   for (const p of payments) {
@@ -19,7 +21,10 @@ export function paymentsCsv(payments, me, labels = {}, mined = []) {
   for (const b of mined) {
     body.push([b.time ?? 0, [b.time ? new Date(b.time * 1000).toISOString() : '', 'mined', 'block reward', me, plain(b.reward ?? 0), '0', 'in a block', b.height, `0x${b.id}`, '']]);
   }
-  if (mined.length) body.sort((x, y) => y[0] - x[0]); // newest first, as History shows them
+  for (const c of credits) {
+    body.push([c.paidAtTime ?? 0, [c.paidAtTime ? new Date(c.paidAtTime * 1000).toISOString() : '', 'bridge', `bridge lock ${c.lock}`, me, plain(c.nUnits), '0', 'in a block', c.paidAtBlock, c.robinhoodTx ? `robinhood ${c.robinhoodTx}` : '', '']]);
+  }
+  if (mined.length || credits.length) body.sort((x, y) => y[0] - x[0]); // newest first, as History shows them
   return `${[...rows, ...body.map(r => r[1])].map(r => r.map(cell).join(',')).join('\r\n')}\r\n`;
 }
 

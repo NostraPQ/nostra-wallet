@@ -54,7 +54,7 @@ export const signingFields = (account, address) => (account?.keysStored || accou
 
 // `base` is where the API lives: "/api" in the app (the app forwards it to the node), or a full
 // address like "http://127.0.0.1:4310/api" when the desktop miner talks to the node itself.
-export function createNode({ base = '/api', adapter = DEFAULT_ADAPTER, fetch: get = globalThis.fetch, timeout = DEFAULT_TIMEOUT } = {}) {
+export function createNode({ base = '/api', adapter = DEFAULT_ADAPTER, fetch: get = globalThis.fetch, timeout = DEFAULT_TIMEOUT, web = false } = {}) {
   const kind = ADAPTERS[adapter];
   if (!kind) throw new Error(`Unknown node type: ${adapter}.`);
   const root = base.replace(/\/+$/, '');
@@ -71,10 +71,14 @@ export function createNode({ base = '/api', adapter = DEFAULT_ADAPTER, fetch: ge
           ...(body !== undefined && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
         });
       } catch {
-        throw new NodeError('Can’t reach the node. Check that it’s running, or change its address in Settings.', 0);
+        throw new NodeError(web ? 'Can’t reach the node. Check your internet connection and try again.' : 'Can’t reach the node. Check that it’s running, or change its address in Settings.', 0);
       }
       // The timer also covers reading the reply, so a node that stalls halfway can't hang the wallet.
-      answer = await response.json().catch(() => (controller.signal.aborted ? null : { error: 'The node didn’t answer properly.' }));
+      // A reply that isn't the node's (a hotel wifi's sign-in page, a proxy's error) says nothing, whatever its status: it
+      // must never pass for an answer, so it has no status either (a "404" from a proxy doesn't mean "not there").
+      answer = await response.json().catch(() => (controller.signal.aborted ? null : 'unreadable'));
+      if (answer !== null && typeof answer !== 'object') throw new NodeError('The node didn’t answer properly.', 0);
+      if (answer === null && !controller.signal.aborted) throw new NodeError('The node didn’t answer properly.', 0);
       if (answer === null) throw Object.assign(new NodeError('The node took too long to answer. Try again in a moment.', 0), { slow: true });
     } finally {
       clearTimeout(timer);
