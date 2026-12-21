@@ -6,9 +6,9 @@ import { SCRYPT } from '../../../chain/rules.js';
 export const ALGORITHMS = {
   scrypt: {
     title: 'scrypt',
-    network: 'Every network',
+    network: 'The mainnet, up to block 17,179',
     ready: true,
-    note: 'Mining uses scrypt, on every network. Memory-hard, runs on any computer.',
+    note: 'Mining uses scrypt up to mainnet block 17,179 and testnet block 16,099, then RandomX, which this miner can’t mine.',
     hash: header => scryptSync(header, header, 32, SCRYPT),
   },
 };
