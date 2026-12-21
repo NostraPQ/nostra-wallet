@@ -78,7 +78,7 @@ const CHAIN = NET.id === DEFAULT_NETWORK ? beside('chain') : beside(MAINNET_CHAI
 // The wallet uses that network's public node unless another is chosen. A node on this computer is a choice in Settings.
 const LOCAL_NODE = `http://127.0.0.1:${NET.api}`;
 const DEFAULTS = { node: NET.node || `http://127.0.0.1:${NET.api}`, adapter: DEFAULT_ADAPTER, autoLock: 10, threads: 0, mineWhen: 'always' };
-const DATA_NAMES = ['book', 'labels', 'accounts', 'network']; // small files next to the wallet: no keys in them
+const DATA_NAMES = ['book', 'labels', 'accounts', 'network', 'sent']; // small files next to the wallet: no keys in them ('sent': signed payments, core/trust.js)
 let settings = { ...DEFAULTS };
 
 async function loadSettings() {
