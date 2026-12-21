@@ -83,6 +83,6 @@ test('WALLET-003: opening another wallet keeps the choice first, opens the keys 
   assert.ok(back > keys, 'a wrong password puts the choice back');
   assert.ok(locked > keys, 'a failure after the keys changed locks them');
   const send = readFileSync(path.join(APP, 'ui', 'js', 'screens', 'wallet.js'), 'utf8');
-  assert.match(send, /signer: me\(\) \}\);/, 'the send screen tells the worker who pays');
+  assert.match(send, /signer: me\(\), confirmed: shown\.name \}\);/, 'the send screen tells the worker who pays, and on which network it was confirmed');
   assert.match(send, /<dt>Signed by<\/dt>/, 'and shows the address that signed, as the worker made it');
 });

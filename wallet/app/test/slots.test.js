@@ -173,7 +173,7 @@ test('the wallet list works in the desktop app as on the website: add, switch, r
     // Rename and remove.
     await host.renameWallet(second.id, 'Savings');
     assert.equal((await host.wallets()).list[1].name, 'Savings');
-    assert.deepEqual(await host.removeWallet(second.id), { removed: true });
+    assert.deepEqual(await host.removeWallet(second.id, 'keys'), { removed: true });
     w = await host.wallets();
     assert.deepEqual(w.list.map(x => x.address), [A, C]);
     assert.ok(!existsSync(path.join(data, 'wallets', second.id)));

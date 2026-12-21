@@ -22,7 +22,9 @@ let n = 0;
 globalThis.onmessage = null;
 globalThis.postMessage = ({ id, answer, error }) => { const done = answers.get(id); answers.delete(id); done(error, answer); };
 await import('../ui/js/keys-worker.js');
-const ask = (job, args) => new Promise((resolve, reject) => { const id = ++n; answers.set(id, (e, a) => (e ? reject(new Error(e)) : resolve(a))); globalThis.onmessage({ data: { id, job, args } }); });
+const send = (job, args) => new Promise((resolve, reject) => { const id = ++n; answers.set(id, (e, a) => (e ? reject(new Error(e)) : resolve(a))); globalThis.onmessage({ data: { id, job, args } }); });
+// The page sends the network the person saw when they confirmed. Here it is the same one, unless a test says otherwise.
+const ask = (job, args) => send(job, ['sign', 'keyChange', 'recovery'].includes(job) && !('confirmed' in args) ? { ...args, confirmed: args.network } : args);
 
 const PHRASE = `${'abandon '.repeat(23)}art`, ENTROPY = new Uint8Array(32), ADDRESS = addressFor(ENTROPY);
 const { rehearsal } = NETWORKS, ON = { name: rehearsal.name, genesis: rehearsal.genesis };
@@ -44,7 +46,7 @@ test('the worker signs with the network’s key generation, not the one in the w
   // Where the chain has generation 1, the same file signs with generation 1, naming the address (the short form).
   const later = decodePayment(Buffer.from((await ask('sign', { height: H, payment: pay({ from: ADDRESS }), network: rehearsal.name, generation: 1 })).hex, 'hex'), ON);
   assert.equal(later.from, ADDRESS);
-  assert.equal((await ask('publicKeys')).lattice, Buffer.from(keysFor(ENTROPY, 1).lattice.publicKey).toString('hex'));
+  assert.equal((await ask('publicKeys', { generation: 1 })).lattice, Buffer.from(keysFor(ENTROPY, 1).lattice.publicKey).toString('hex'));
 
   // A key change starts from the chain's generation too: here 0 → 1, signed by generation 0's keys.
   const change = await ask('keyChange', { height: H, network: rehearsal.name, nonce: '1', generation: 0, keysStored: false });
@@ -56,7 +58,9 @@ test('the worker signs with the network’s key generation, not the one in the w
   await ask('useAccount', { index: 1 });
   await assert.rejects(ask('sign', { height: H, payment: pay(), network: rehearsal.name, generation: 1 }), /changed its keys elsewhere/);
   // And nothing is signed for a network the file isn't for.
-  await assert.rejects(ask('sign', { height: H, payment: pay(), network: NETWORKS.testnet.name, generation: 0 }), /another network/);
+  // made while on the rehearsal, it signs on the testnet too: one wallet, every network
+  assert.ok((await ask('useAccount', { index: 0 })).address);
+  assert.ok((await ask('sign', { height: H, payment: pay(), network: NETWORKS.testnet.name, generation: 0 })).hex);
   await ask('wipe');
 });
 
@@ -134,5 +138,48 @@ test('WALLET-003: nothing is signed for another address than the one on screen; 
   assert.equal(checkFileProof(proof, ADDRESS, 'abce'), false, 'tied to the new file');
   assert.equal(checkFileProof(proof, other, 'abcd'), false, 'and to the address');
   assert.equal(Object.keys(proof).sort().join(), 'hash,lattice,signature', 'only public keys and the signature leave');
+  await ask('wipe');
+});
+
+// One wallet, both networks. The old file names the testnet and remembers a key change from there.
+test('one old testnet file pays right on both networks: the testnet with its new keys, the mainnet with its first', { timeout: 60_000 }, async () => {
+  const password = 'practice-only-1234', on = id => ({ name: NETWORKS[id].name, genesis: NETWORKS[id].genesis });
+  const { checkSignatures } = await import('../../../chain/payment.js');
+  const file = await lockVault({ address: ADDRESS, secret: { kind: 'phrase', entropy: new Uint8Array(32), generation: 1 }, password, params: FAST, network: NETWORKS.testnet.name });
+  const before = JSON.stringify(file), opened = await ask('open', { vault: file, password });
+  assert.equal(opened.address, ADDRESS);
+  assert.equal('vault' in opened, false, 'opening asks for no new file to be written');
+  const keysAt = g => { const k = keysFor(new Uint8Array(32), g); return { lattice: k.lattice.publicKey, hash: k.hash.publicKey }; };
+  // back and forth, as a person switches
+  for (const [id, generation, extra] of [['mainnet', 0, {}], ['testnet', 1, { from: ADDRESS }], ['mainnet', 0, {}]]) {
+    const raw = Buffer.from((await ask('sign', { height: H, payment: pay(extra), network: on(id).name, generation, signer: ADDRESS })).hex, 'hex');
+    const p = decodePayment(raw, on(id)), other = id === 'mainnet' ? 'testnet' : 'mainnet';
+    assert.equal(p.from, ADDRESS, 'the same address on both');
+    assert.equal(checkSignatures(p, on(id), keysAt(generation)), true, `good on the ${id}`);
+    assert.equal(checkSignatures(p, on(id), keysAt(1 - generation)), false, 'and not with the other network’s keys');
+    for (const g of [0, 1]) assert.equal(checkSignatures(decodePayment(raw, on(other)), on(other), keysAt(g)), false, `worth nothing on the ${other}`);
+    assert.equal((await ask('publicKeys', { generation })).lattice, Buffer.from(keysAt(generation).lattice).toString('hex'), 'the keys shown are this network’s');
+  }
+  assert.equal(JSON.stringify(file), before, 'the file is byte for byte as it was');
+  await ask('wipe');
+});
+
+test('nothing is signed when the network isn’t the one the person confirmed', { timeout: 60_000 }, async () => {
+  const main = NETWORKS.mainnet.name, test_ = NETWORKS.testnet.name;
+  await ask('restore', { phrase: PHRASE, password: 'practice-only-1234', network: main });
+  for (const confirmed of [test_, '', 'mainnet', null]) for (const [job, args] of [['sign', { payment: pay() }], ['keyChange', { nonce: '0', keysStored: false }], ['recovery', { backup: `0x${'22'.repeat(32)}`, days: 365, nonce: '0' }]])
+    await assert.rejects(ask(job, { ...args, height: H, network: main, generation: 0, confirmed }), /network changed after you confirmed[\s\S]*Nothing was signed/, `${job}, confirmed ${confirmed}`);
+  assert.ok((await ask('sign', { height: H, payment: pay(), network: main, generation: 0, confirmed: main })).hex);
+  await assert.rejects(ask('sign', { payment: pay(), height: H, network: main, generation: 0, confirmed: undefined }), /before an update[\s\S]*Nothing was signed[\s\S]*Reload/, 'a page from before this version is told to reload');
+  await assert.rejects(ask('publicKeys', {}), /count of key changes/, 'without this network’s count, no keys are shown');
+  await ask('wipe');
+});
+
+test('a new wallet’s file names no network; keys brought in without words name the one they came in on', { timeout: 60_000 }, async () => {
+  const made = await ask('restore', { phrase: PHRASE, password: 'practice-only-1234', network: NETWORKS.mainnet.name });
+  assert.equal('network' in made.vault, false);
+  const changed = await ask('changePassword', { vault: made.vault, password: 'practice-only-1234', newPassword: 'another-practice-1234' });
+  assert.equal('network' in changed.vault, false);
+  assert.equal((await ask('open', { vault: changed.vault, password: 'another-practice-1234' })).address, ADDRESS);
   await ask('wipe');
 });

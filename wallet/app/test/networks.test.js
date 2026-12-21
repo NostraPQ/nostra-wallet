@@ -172,47 +172,40 @@ test('a wallet file names its network, and files from before count as testnet fi
   await assert.rejects(lockVault({ address, secret, password: 'correct horse battery', params: FAST, network: 'not a name' }), /network/);
 });
 
-test('a wallet file can’t be used on another network, and the warning names both', async () => {
+test('one wallet, every network: a 24-word file works on all of them, whatever network it names; keys alone stay on one', () => {
   const file = { type: 'nostra-wallet', version: 2, address: `0x${'11'.repeat(32)}`, network: testnet.name };
-  assert.equal(fileProblem(file, testnet), '');
-  const wrong = fileProblem(file, rehearsal);
-  assert.match(wrong, /Nostra testnet/);
-  assert.match(wrong, /Nostra mainnet rehearsal/);
-  assert.match(wrong, /24 words/);
-  assert.match(fileProblem(file, mainnet), /Nostra testnet/);
-  // A file with no network line (the command-line wallet's, or this wallet's from before files named their network):
-  // made from 24 words, it works on any network. Before it is unlocked its kind isn't known: let through.
   const old = { type: 'nostra-wallet', version: 2, address: file.address };
-  for (const on of [testnet, rehearsal, mainnet, local]) {
-    assert.equal(fileProblem(old, on), '', on.id);
-    assert.equal(fileProblem(old, on, '', 'phrase'), '', on.id);
+  for (const on of [testnet, rehearsal, mainnet, local]) for (const f of [file, old, { ...file, network: mainnet.name }, { ...file, network: 'nostra-later-9' }]) {
+    assert.equal(fileProblem(f, on), '', `${f.network} on ${on.id}, before it is unlocked`);
+    assert.equal(fileProblem(f, on, '', 'phrase'), '', `${f.network} on ${on.id}`);
   }
-  assert.deepEqual(signingNetwork(old, says(rehearsal), '', 'phrase'), { name: rehearsal.name, genesis: rehearsal.genesis });
-  // One that holds keys without words (from before 0.3.1) stays on the testnet, or where this device first used it.
+  assert.equal(fileProblem({ type: 'nostra-watch', version: 1, address: file.address, network: testnet.name }, mainnet), '', 'a watched address is the same everywhere');
+  // Keys without words (from before 0.3.1) stay on the network their file names, else the testnet, or where this device first used it.
   assert.equal(fileProblem(old, testnet, '', 'keys'), '');
-  assert.match(fileProblem(old, rehearsal, '', 'keys'), /keys without 24 words[\s\S]*the Nostra testnet only[\s\S]*make a 24-word wallet/);
-  assert.throws(() => signingNetwork(old, says(rehearsal), '', 'keys'), /keys without 24 words[\s\S]*Nothing was signed/);
+  for (const f of [old, file]) assert.match(fileProblem(f, mainnet, '', 'keys'), /keys without 24 words[\s\S]*the Nostra testnet only[\s\S]*make a 24-word wallet/);
+  assert.throws(() => signingNetwork(old, says(rehearsal), '', 'keys', 'rehearsal'), /keys without 24 words[\s\S]*Nothing was signed/);
   assert.equal(fileProblem(old, local, local.name, 'keys'), '');
   assert.notEqual(fileProblem(old, testnet, local.name, 'keys'), '');
-  // An old backup (version 1, keys only) is no wallet file of this kind: still the testnet's.
-  assert.notEqual(fileProblem({ type: 'nostra-backup', version: 1 }, rehearsal), '');
-  // a file for a network this version doesn't know
-  assert.match(fileProblem({ ...file, network: 'nostra-later-9' }, testnet), /nostra-later-9/);
+  assert.notEqual(fileProblem({ type: 'nostra-backup', version: 1 }, rehearsal), '', 'an old backup is no wallet file of this kind');
   assert.equal(fileProblem(null, testnet), '');
 });
 
-test('the wallet signs only for its file’s own network, with the list’s name and first block', () => {
-  const file = { type: 'nostra-wallet', version: 2, address: `0x${'11'.repeat(32)}`, network: testnet.name };
-  assert.deepEqual(signingNetwork(file, says(testnet)), { name: testnet.name, genesis: testnet.genesis });
-  assert.throws(() => signingNetwork(file, says(rehearsal)), /Nothing was signed/);
-  assert.throws(() => signingNetwork(file, says(testnet, { genesis: OTHER })), /Nothing was signed/);
-  assert.throws(() => signingNetwork(file, { network: 'nostra-something-else' }), /Nothing was signed/);
-  assert.throws(() => signingNetwork(file, { network: mainnet.name, genesis: OTHER }), /Nothing was signed/);
-  assert.throws(() => signingNetwork(file, null), /Nothing was signed/);
-  assert.throws(() => signingNetwork({ ...file, network: rehearsal.name }, says(testnet)), /Nothing was signed/);
+test('the person’s choice decides what is signed: a node on another network stops it, with the list’s name and first block', () => {
+  const file = { type: 'nostra-wallet', version: 2, address: `0x${'11'.repeat(32)}`, network: testnet.name }, sign = (status, want) => signingNetwork(file, status, '', 'phrase', want);
+  assert.deepEqual(sign(says(testnet), 'testnet'), { name: testnet.name, genesis: testnet.genesis });
+  assert.deepEqual(sign(says(mainnet), 'mainnet'), { name: mainnet.name, genesis: mainnet.genesis }, 'the same file, on the mainnet');
+  // set to the testnet, but the node is on the mainnet, with everything else right: no mainnet signature, and the other way round
+  assert.throws(() => sign(says(mainnet), 'testnet'), /on the Nostra mainnet, but this wallet is set to the Nostra testnet[\s\S]*Nothing was signed/);
+  assert.throws(() => sign(says(testnet), 'mainnet'), /on the Nostra testnet, but this wallet is set to the Nostra mainnet[\s\S]*Nothing was signed/);
+  assert.equal(readNetwork(says(mainnet), 'testnet').problem, 'other');
+  assert.equal(readNetwork(says(local), 'testnet').problem, '', 'a private practice network is let through: its signatures are worth nothing elsewhere');
+  assert.throws(() => sign(says(testnet, { genesis: OTHER }), 'testnet'), /Nothing was signed/);
+  assert.throws(() => sign({ network: 'nostra-something-else' }, 'testnet'), /Nothing was signed/);
+  assert.throws(() => sign({ network: mainnet.name, genesis: OTHER }, 'mainnet'), /Nothing was signed/);
+  assert.throws(() => sign(null, 'mainnet'), /Nothing was signed/);
   // the node can't choose what is signed: a status with extra or odd fields changes nothing
-  assert.deepEqual(signingNetwork(file, { ...says(testnet), name: 'nostra-mainnet-1' }), { name: testnet.name, genesis: testnet.genesis });
-  try { signingNetwork(file, says(rehearsal)); } catch (error) { assert.equal(error.final, true); }
+  assert.deepEqual(sign({ ...says(testnet), name: 'nostra-mainnet-1' }, 'testnet'), { name: testnet.name, genesis: testnet.genesis });
+  try { sign(says(mainnet), 'testnet'); } catch (error) { assert.equal(error.final, true); }
 });
 
 test('a signature made for one network is worth nothing on another, also one with the same name', () => {
@@ -229,9 +222,9 @@ test('a signature made for one network is worth nothing on another, also one wit
 });
 
 // Key changes are per network: the same 24 words have one address everywhere, but each network's chain
-// counts its own key changes, so each network's wallet file keeps its own key generation. The rehearsal runs the
+// counts its own key changes, and the wallet asks that chain just before signing. The rehearsal runs the
 // mainnet's rules and stands in for the mainnet here, which is closed in this version.
-test('keys changed on the testnet stay on the testnet: each network’s file keeps its own key generation', async () => {
+test('keys changed on the testnet stay on the testnet: one file, and each network’s chain says which keys sign there', async () => {
   const words = new Uint8Array(32).fill(7), address = addressFor(words), password = 'practice-only-1234';
   const net = n => ({ name: n.name, genesis: n.genesis });
   // On the testnet the wallet changes keys: signed by generation 0, it moves the address to generation 1.
@@ -240,13 +233,9 @@ test('keys changed on the testnet stay on the testnet: each network’s file kee
   assert.equal(change.to, 1);
   const onTestnet = await lockVault({ address, secret: { kind: 'phrase', entropy: words, generation: 1 }, password, params: FAST, network: testnet.name });
   assert.equal((await openVault(onTestnet, password)).generation, 1);
-  // That file won't sign on the other network at all: the wallet asks for the words instead.
-  assert.throws(() => signingNetwork(onTestnet, says(rehearsal)), /24 words[\s\S]*Nothing was signed/);
-  // Restored from the same words there, the file starts at generation 0, the number that chain has for the address.
-  const there = await lockVault({ address, secret: { kind: 'phrase', entropy: words, generation: 0 }, password, params: FAST, network: rehearsal.name });
-  const opened = await openVault(there, password);
-  assert.equal(opened.generation, 0);
-  assert.deepEqual(signingNetwork(there, says(rehearsal)), net(rehearsal));
+  // The same file on the other network: that chain has no key change for the address, so the first keys sign there.
+  assert.deepEqual(signingNetwork(onTestnet, says(rehearsal), '', 'phrase', 'rehearsal'), net(rehearsal));
+  const opened = { ...(await openVault(onTestnet, password)), generation: 0 }; // the number that chain gives, not the file's 1
   const pay = { to: `0x${'22'.repeat(32)}`, amount: 5n, fee: 100000n, nonce: 0n };
   const signed = decodePayment(signPayment(keysFor(opened.entropy, opened.generation), pay, net(rehearsal)), net(rehearsal));
   assert.equal(signed.from, address, 'signed by the keys of generation 0: the payment comes from the same address');
@@ -257,9 +246,8 @@ test('keys changed on the testnet stay on the testnet: each network’s file kee
   }
   // Had the testnet's generation followed the words over, the payment would come from another address.
   assert.notEqual(decodePayment(signPayment(keysFor(words, 1), pay, net(rehearsal)), net(rehearsal)).from, address);
-  // And back on the testnet, its own file still signs with generation 1, for the address the chain moved there.
-  assert.deepEqual(signingNetwork(onTestnet, says(testnet)), net(testnet));
-  assert.throws(() => signingNetwork(there, says(testnet)), /Nothing was signed/);
+  // And back on the testnet, the same file signs with generation 1, for the address the chain moved there.
+  assert.deepEqual(signingNetwork(onTestnet, says(testnet), '', 'phrase', 'testnet'), net(testnet));
 });
 
 // The lowest fee for each 1,000 bytes comes from each network's own entry: 0.001 on the mainnet's rules (the rehearsal
@@ -295,9 +283,8 @@ test('with nothing chosen, the wallet starts on the testnet today and on the mai
   assert.equal(webApi('rehearsal', open), NETWORKS.mainnet.web, 'the rehearsal can’t be picked on the web: the start network');
   assert.equal(startNetwork({ ...open, mainnet: { ...open.mainnet, hidden: true } }), 'testnet');
   // In a sentence the mainnet is "the Nostra mainnet" (its title is "Nostra" alone).
-  const testFile = { type: 'nostra-wallet', version: 2, network: NETWORKS.testnet.name };
-  assert.match(fileProblem(testFile, open.mainnet), /^This wallet file is for the Nostra testnet\. This node is on the Nostra mainnet\. /);
-  assert.match(fileProblem({ ...testFile, network: NETWORKS.mainnet.name }, NETWORKS.testnet), /^This wallet file is for the Nostra mainnet\. /);
+  assert.equal(readNetwork(says(mainnet), 'testnet').text, 'This node is on the Nostra mainnet, but this wallet is set to the Nostra testnet.');
+  assert.equal(readNetwork(says(testnet), 'mainnet').text, 'This node is on the Nostra testnet, but this wallet is set to the Nostra mainnet.');
 });
 
 // The desktop app's mainnet node runs from the folder start.mjs names. Every relative import in it must find its file
