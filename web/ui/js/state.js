@@ -3,7 +3,9 @@ import { coins } from '../../core/money.js';
 import { cleanAccounts } from '../../core/accounts.js';
 import { cleanBook } from '../../core/book.js';
 import { DEFAULT_NETWORK, NETWORKS, startNetwork, coinWord, finalAt, hasFaucet, readNetwork, realCoins, signingNetwork } from '../../core/networks.js';
+import { capped } from '../../core/node.js';
 import { esc, icon } from './dom.js';
+import { idbGet } from './idb.js';
 import { band } from './scene.js';
 import { DESKTOP, host, keepPick, node, pickedNetwork, useAdapter, useNetwork } from './host.js';
 
@@ -65,10 +67,49 @@ export async function loadData() {
   state.book = cleanBook(book);
   state.labels = labels && typeof labels === 'object' ? labels : {};
   state.seen = typeof seen === 'string' ? seen : '';
+  asRead();
 }
-export const saveAccounts = () => host.saveData('accounts', { main: state.vault.address, list: state.accounts, active: state.active });
-export const saveBook = () => host.saveData('book', state.book);
-export const saveLabels = () => host.saveData('labels', state.labels);
+// Two tabs can have the same wallet open. Each save reads the file again under a lock and puts in only what this tab changed
+// since it last read it, so one tab never writes over what the other saved.
+let base = { book: new Map(), labels: new Map(), accounts: new Map() };
+const maps = { book: () => new Map(state.book.map(c => [c.address, JSON.stringify(c)])), labels: () => new Map(Object.entries(state.labels).map(([k, v]) => [k, JSON.stringify(v)])), accounts: () => new Map(state.accounts.map(a => [String(a.index), JSON.stringify(a)])) };
+const asRead = (...names) => { for (const n of names.length ? names : ['book', 'labels', 'accounts']) base[n] = maps[n](); };
+const dataLock = work => (globalThis.navigator?.locks ? navigator.locks.request('nostra-wallet-data', work) : work());
+function merged(name, there) {
+  const mine = maps[name](), was = base[name], now = new Map(there);
+  for (const k of new Set([...was.keys(), ...mine.keys()])) if (was.get(k) !== mine.get(k)) { if (mine.has(k)) now.set(k, mine.get(k)); else now.delete(k); }
+  return now;
+}
+const values = m => [...m.values()].map(v => JSON.parse(v));
+const FILES = {
+  book: { read: v => cleanBook(v).map(c => [c.address, JSON.stringify(c)]), take: m => { state.book = cleanBook(values(m)); }, write: () => state.book },
+  labels: { read: v => Object.entries(v && typeof v === 'object' ? v : {}).map(([k, x]) => [k, JSON.stringify(x)]), take: m => { state.labels = Object.fromEntries([...m].map(([k, v]) => [k, JSON.parse(v)])); }, write: () => state.labels },
+  accounts: { read: v => (v?.main === state.vault.address ? cleanAccounts(v.list, state.vault.address) : state.accounts).map(a => [String(a.index), JSON.stringify(a)]), take: m => { state.accounts = cleanAccounts(values(m), state.vault.address); }, write: () => ({ main: state.vault.address, list: state.accounts, active: state.active }) },
+};
+const saveFile = name => dataLock(async () => {
+  const whose = state.vault?.address;
+  const there = await host.data(name).catch(() => { throw new Error('This device couldn’t read what is already saved, so nothing was written over it. Try again in a moment.'); });
+  if (state.vault?.address !== whose) throw new Error('Another wallet was opened meanwhile, so this wasn’t saved.');
+  // Nothing there although this tab had read something: the browser lost it, so everything this tab knows is written back.
+  if (there !== null || !base[name].size) FILES[name].take(merged(name, FILES[name].read(there)));
+  const written = maps[name]();
+  await host.saveData(name, FILES[name].write()); base[name] = written; // a change made during the save stays one to be saved
+});
+export const saveAccounts = () => saveFile('accounts');
+export const saveBook = () => saveFile('book');
+export const saveLabels = () => saveFile('labels');
+// What another tab saved meanwhile, taken in when this tab comes back in front or opens a list.
+export const syncFiles = () => (state.vault ? dataLock(async () => {
+  const whose = state.vault?.address, names = isWatch() ? ['book', 'labels'] : ['book', 'labels', 'accounts'], files = await Promise.all(names.map(n => host.data(n).catch(() => undefined)));
+  if (state.vault?.address !== whose) return;
+  names.forEach((n, i) => { if (files[i] === undefined || (files[i] === null && base[n].size > (n === 'accounts' ? 1 : 0))) return; FILES[n].take(merged(n, FILES[n].read(files[i]))); asRead(n); });
+}).catch(() => {}) : Promise.resolve());
+// The open wallet's file as it is kept now: another tab may have changed its password. Never another wallet's.
+export async function freshVault() {
+  const id = host.opened?.(), v = id ? await idbGet(`vault:${id}`).catch(() => null) : null;
+  if (v && v.address === state.vault?.address && v.type === state.vault.type) state.vault = v;
+  return state.vault;
+}
 // What the wallet makes of the node's network: { network, problem, text } (core/networks.js).
 // A node on another network than the one this wallet is set to is a problem too: the person's choice counts, not the node's.
 export const network = () => readNetwork(state.status, ownNetwork().id);
@@ -178,7 +219,7 @@ function bridgeCredits(who) {
   if (!at || typeof fetch !== 'function') return Promise.resolve([]);
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 15000);
   return fetch(`${at}/bridge-api/credits/${encodeURIComponent(who)}`, { cache: 'no-store', credentials: 'omit', signal: stop.signal })
-    .then(r => (r.ok ? r.json() : null))
+    .then(async r => (r.ok ? JSON.parse(await capped(r)) : null))
     .then(j => {
       if (!Array.isArray(j?.credits)) return creditsKnown(who);
       const list = j.credits.filter(c => creditOk(c, who)).map(c => ({ lock: c.lock, nUnits: String(c.nUnits), paidBy: c.paidBy, paidAtBlock: c.paidAtBlock, paidAtTime: c.paidAtTime, paymentId: c.paidBy === 'payer' ? c.paymentId : null, holder: c.holder ?? null, robinhoodTx: c.robinhoodTx ?? null, lockMatches: c.lockMatches !== false }));
@@ -190,14 +231,15 @@ function bridgeCredits(who) {
 }
 const creditsSoon = (who, asked) => Promise.race([asked, new Promise(ok => setTimeout(() => ok(creditsKnown(who)), 1500))]);
 export async function loadAccount() {
-  const who = me(); if (!who) return null;
-  if (asking?.who === who) return asking.p;
+  const who = me(), at = node; if (!who) return null;
+  if (asking?.who === who && asking.at === at) return asking.p;
   // The node lists an address's waiting payments only when it sent them. Payments coming in (like a faucet gift) are
   // found in the node's list of waiting payments and shown too, marked as waiting, until a block takes them.
   const coming = node.waiting ? node.waiting().catch(() => []) : Promise.resolve([]);
   const asked = bridgeCredits(who);
   const p = Promise.all([node.account(who), coming]).then(async ([a, w]) => {
     const credits = await creditsSoon(who, asked);
+    if (at !== node) return new Promise(() => {}); // the network was switched meanwhile: this answer is the other one's, and is dropped
     const known = new Set((a.payments ?? []).map(x => x.id));
     const extra = (Array.isArray(w) ? w : []).filter(x => x?.to === who && x.from !== who && x.kind !== 'keyChange' && !known.has(x.id)).map(x => ({ ...x, height: null, coming: true }));
     if (extra.length) a = { ...a, payments: [...extra, ...(a.payments ?? [])] };
@@ -206,7 +248,7 @@ export async function loadAccount() {
     return a;
   })
     .finally(() => { if (asking?.p === p) asking = null; });
-  asking = { who, p };
+  asking = { who, at, p };
   return p;
 }
 // The last answer for the address in use, if there is one (shown while a fresh one is asked for).

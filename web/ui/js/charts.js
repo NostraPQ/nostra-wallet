@@ -62,7 +62,7 @@ export function line(el, points, opts = {}) {
   if (points.length < 2) return quiet(el, empty, h);
   const w = Math.max(240, el.clientWidth);
   const t0 = points[0].t, t1 = points.at(-1).t, span = Math.max(1, t1 - t0), days = span > 129600;
-  const max = Math.max(least, ...points.map(p => p.v));
+  const max = points.reduce((most, p) => (p.v > most ? p.v : most), least);
   const now = Date.now() / 1000 - t1 < 900, dated = new Date(t0 * 1000).toDateString() !== new Date(t1 * 1000).toDateString();
   hideTip();
   const f = bare ? { x0: 0, x1: w, base: h - 2, y: v => h - 2 - (v / (max * 1.1 || 1)) * (h - 8), svg: '' }
@@ -90,7 +90,7 @@ export function bars(el, groups, opts = {}) {
   if (!el) return;
   const { h = 190, colours = ['--c2', '--c3'], names = [], unit = '', empty = 'Nothing yet.', tick = compact, whole = true, label = 'Chart', last = '' } = opts;
   watch(el, () => bars(el, groups, opts));
-  const max = Math.max(0, ...groups.flatMap(g => g.values));
+  const max = groups.reduce((most, g) => g.values.reduce((m, v) => (v > m ? v : m), most), 0);
   if (!(max > 0)) return quiet(el, empty, h);
   hideTip();
   const w = Math.max(240, el.clientWidth), n = groups[0].values.length;

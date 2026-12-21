@@ -6,14 +6,15 @@ const SLEPT = 30_000; // a gap this long in a 5-second tick means the computer w
 
 export function ask(job, args) {
   if (!worker) {
-    worker = new Worker(new URL('./keys-worker.js?v=a2c1dc918f79f737', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./keys-worker.js?v=4f1d239cdd6c9288', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, answer, error } }) => { const j = jobs.get(id); jobs.delete(id); if (error) j?.no(new Error(error)); else j?.yes(answer); };
-    worker.onerror = e => { e.preventDefault?.(); for (const j of jobs.values()) j.no(new Error('The wallet can’t run here. Try a newer browser.')); jobs.clear(); worker = null; };
+    worker.onerror = e => { e.preventDefault?.(); for (const j of jobs.values()) j.no(new Error('Part of the wallet didn’t load. Check your internet connection, then reload the page.')); jobs.clear(); worker = null; };
   }
   return new Promise((yes, no) => { jobs.set(++next, { yes, no }); worker.postMessage({ id: next, job, args }); });
 }
 
-// Zeroes the keys inside the worker, then ends it. If the worker doesn't answer in a few seconds, it is ended anyway.
+// Zeroes the keys inside the worker, then ends it once the wipe itself has answered (a job still under way answers first).
+// If that takes too long, it is ended anyway.
 // The page stops using it at once either way.
 export function lock() {
   const w = worker; worker = null;
@@ -21,7 +22,8 @@ export function lock() {
   jobs.clear(); clearTimeout(idle); clearTimeout(hiddenTimer);
   if (w) {
     const end = () => w.terminate();
-    w.onmessage = end; setTimeout(end, 4000); // long enough for a signature under way to finish, so the wipe runs before the end
+    w.onmessage = ({ data }) => { if (data?.id === 0) end(); };
+    setTimeout(end, 15_000); // long enough for a signature under way to finish, so the wipe runs before the end
     w.postMessage({ id: 0, job: 'wipe' });
   }
   const was = unlocked; unlocked = false;
@@ -37,16 +39,19 @@ export function whenLocked(f) { onLock = f; }
 function awake() {
   if (!unlocked) return;
   clearTimeout(idle);
-  idle = setTimeout(() => (jobs.size ? awake() : lock()), minutes * 60_000);
+  idle = setTimeout(() => lockSoon(t => { idle = t; }), minutes * 60_000);
+}
+// Lock now, or as soon as the key worker is done with what it is doing (a signature, a check): asked again every few
+// seconds, for a minute at most. Checks of what a node lists can't put the lock off for longer.
+const BUSY_TRIES = 12;
+function lockSoon(keep, still = () => true, tries = 0) {
+  if (!unlocked || !still()) return;
+  if (jobs.size && tries < BUSY_TRIES) keep(setTimeout(() => lockSoon(keep, still, tries + 1), 5_000)); else lock();
 }
 for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, awake, { passive: true });
 
-// Hidden for a minute: lock. Back in time: carry on. A job the key worker is still doing then (a signature check, say)
-// delays the lock by a few seconds at a time, never skips it (report WL-07, 20 Dec).
-const lockIfHidden = () => {
-  if (!document.hidden || !unlocked) return;
-  if (jobs.size) hiddenTimer = setTimeout(lockIfHidden, 5_000); else lock();
-};
+// Hidden for a minute: lock. Back in time: carry on.
+const lockIfHidden = () => lockSoon(t => { hiddenTimer = t; }, () => document.hidden);
 document.addEventListener('visibilitychange', () => {
   clearTimeout(hiddenTimer);
   if (document.hidden && unlocked) hiddenTimer = setTimeout(lockIfHidden, HIDDEN_GRACE);

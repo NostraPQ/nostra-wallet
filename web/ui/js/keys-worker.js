@@ -18,11 +18,12 @@ import { slh_dsa_sha2_128s } from '../../../../clavis/vendor/post-quantum/slh-ds
 
 // A file's public keys are never believed: they are worked out again from its secret ones. Otherwise a file could carry
 // someone else's public keys (and so their address) beside other secret keys: it would show that address to be paid to,
-// and nothing it signs would count (report I4, 16 Dec; found 14 Dec as case D).
+// and nothing it signs would count (private reports, December 2026).
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 const keysBelong = k => sameBytes(ml_dsa65.getPublicKey(k.lattice.secretKey), k.lattice.publicKey) && sameBytes(slh_dsa_sha2_128s.getPublicKey(k.hash.secretKey), k.hash.publicKey);
 
 let secret = null; // { kind, entropy?, generation?, keys? }
+const generations = new Map(); // key generation → this account's public keys then, as hex (ownKeys)
 let keys = null; // the keys of the account in use (account I uses the current key generation)
 let main = ''; // the wallet's address: account I, which the wallet file is bound to
 let address = ''; // the address of the account in use
@@ -47,7 +48,7 @@ function forget() {
 }
 const MAX_WRONG_CHECKS = 5; let wrongChecks = 0; // backup checks that had a wrong word, since the last unlock
 function wipe() {
-  wrongChecks = 0;
+  wrongChecks = 0; generations.clear();
   if (keys && keys !== secret?.keys) wipeKeys(keys);
   if (secret?.entropy) secret.entropy.fill(0);
   if (secret?.keys) wipeKeys(secret.keys);
@@ -163,6 +164,8 @@ const jobs = {
   async importOld({ backup, password, newPassword, network }) {
     listed(network);
     const read = await importBackup(JSON.stringify(backup), password);
+    const weak = passwordProblem(newPassword || password);
+    if (weak) { wipeKeys(read); throw new Error(newPassword ? weak : 'This file’s password is too easy to guess for this wallet. Choose a new one below.'); }
     if (!keysBelong(read)) { wipeKeys(read); throw new Error('This wallet file’s keys don’t belong together. It was changed, or it isn’t a real wallet file.'); }
     use({ kind: 'keys', keys: read });
     settle(network);
@@ -172,7 +175,7 @@ const jobs = {
   async open({ vault, password, account: index = 0, reseal = false, seen = '' }) {
     const s = await openVault(vault, password);
     // The file's secret must make its address before it is used. A file that fails leaves nothing unlocked: its own
-    // secret and whatever was open before are wiped, the addresses too (report WL-06, 20 Dec).
+    // secret and whatever was open before are wiped, the addresses too (a private report, 20 Dec).
     const drop = () => { s.entropy?.fill(0); if (s.keys) wipeKeys(s.keys); wipe(); };
     if (s.kind === 'keys' && !(keysBelong(s.keys) && keysAddress(s.keys) === vault.address)) { drop(); throw new Error('This wallet file’s keys don’t match its address.'); }
     if (s.kind === 'phrase' && addressFor(s.entropy) !== vault.address) { drop(); throw new Error('This wallet file’s words don’t match its address.'); }
@@ -227,7 +230,7 @@ const jobs = {
   },
   // A new password for the open wallet's own file. Only that file, opened with its password, is locked again: its own
   // secret, never the one held here. Locking the open wallet's secret under any file's password would let code in the
-  // page take the words without this wallet's password, with a dummy file of its own (GHSA-f3c2, 20 Dec 2026).
+  // page take the words without this wallet's password, with a dummy file of its own (a private report, 20 Dec 2026).
   async changePassword({ vault, password, newPassword }) {
     if (!secret) throw new Error('Unlock the wallet first.');
     const s = await openVault(vault, password);
@@ -279,11 +282,16 @@ const jobs = {
   // network's count of key changes, at most 64). A node can name any keys; only the wallet's own may prove a payment number.
   ownKeys({ lattice, hash, upTo = 0 }) {
     if (!secret) throw new Error('Unlock the wallet first.');
-    const same = k => toHex(k.lattice.publicKey) === lattice && toHex(k.hash.publicKey) === hash;
-    if (secret.kind !== 'phrase' || account !== 0) return same(keys);
+    const shown = k => `${toHex(k.lattice.publicKey)} ${toHex(k.hash.publicKey)}`, asked = `${lattice} ${hash}`;
+    if (secret.kind !== 'phrase' || account !== 0) return shown(keys) === asked;
     // At most a few past the count this file remembers, so a node can't make the worker work through 64 key pairs.
     const top = Math.min(Math.max(0, Math.floor(Number(upTo) || 0)), 64, (Number(secret.generation) || 0) + 8);
-    for (let g = 0; g <= top; g++) { const k = keysFor(secret.entropy, g); try { if (same(k)) return true; } finally { wipeKeys(k); } }
+    // Each generation is worked out once while the wallet is open (public keys only): a node that keeps listing made-up
+    // payments can't keep the worker busy, which would hold off the lock.
+    for (let g = 0; g <= top; g++) {
+      if (!generations.has(g)) { const k = keysFor(secret.entropy, g); try { generations.set(g, shown(k)); } finally { wipeKeys(k); } }
+      if (generations.get(g) === asked) return true;
+    }
     return false;
   },
   // The keys in use on one network: `generation` is that network's own count of key changes for this account.

@@ -58,6 +58,26 @@ export function modal({ title, body = '', foot = '', onClose = () => {}, wide = 
   return api;
 }
 
+// Where people write decimals with a comma, a phone's number keys have a comma and no dot. There a typed comma becomes the dot,
+// in plain sight. Pasted text is left as it is, and explained if it can't be read.
+const COMMA_KEYS = () => matchMedia('(pointer: coarse)').matches || (1.5).toLocaleString().includes(',');
+const fromComma = new WeakMap(); // field → what stood in it when its dot last came from a typed comma
+export function commaKey(input) {
+  let swapped = false;
+  input.addEventListener('beforeinput', e => {
+    if (e.inputType !== 'insertText' || e.data !== ',' || input.value.includes('.') || !COMMA_KEYS()) return;
+    e.preventDefault(); input.setRangeText('.', input.selectionStart, input.selectionEnd, 'end');
+    swapped = true; input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  input.addEventListener('input', e => {
+    const typing = swapped || (fromComma.has(input) && /^(?:insertText|insertCompositionText|delete.*)$/.test(e.inputType ?? '') && !e.data?.includes('.')); swapped = false;
+    if (typing && input.value.includes('.')) fromComma.set(input, input.value); else fromComma.delete(input);
+  }, true);
+}
+// What was typed: "1,500" on such keys stands as 1.500, and can still mean fifteen hundred. The comma is given back then, so the
+// question is asked as on any computer (core/money.js).
+export const typedAmount = input => { const v = input.value.trim(); return fromComma.get(input) === input.value && /^[1-9]\d{0,2}\.\d{3}$/.test(v) ? v.replace('.', ',') : v; };
+
 // Copies text. The modern clipboard first; if the browser refuses (older Safari, no permission, not focused),
 // the old copy command on a hidden text box. Returns true when the text was copied.
 export async function copyText(text) {
@@ -75,14 +95,18 @@ function selectFor(b) {
   if (!el) return;
   const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
 }
-let clearer = 0;
+let clearer = 0, due = false;
+// Browsers may refuse to empty the clipboard while the tab isn't in front: then it is tried again when it is.
+const clearNow = () => { due = true; Promise.resolve().then(() => navigator.clipboard.writeText(' ')).then(() => { due = false; }, () => {}); };
+export const clearClipboard = seconds => { clearTimeout(clearer); clearer = setTimeout(clearNow, seconds * 1000); };
+for (const [on, e] of [[globalThis, 'focus'], [globalThis.document, 'visibilitychange']]) on?.addEventListener?.(e, () => { if (due && !document.hidden) clearNow(); });
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-copy]'); if (!b) return;
   if (!(await copyText(b.dataset.copy))) { selectFor(b); toast('Copying was blocked. The text is selected: press Cmd+C (Mac) or Ctrl+C to copy it.'); return; }
   const secs = Number(b.dataset.copyClear || 0);
-  toast(secs ? `Copied. The clipboard is cleared in ${secs} seconds.` : 'Copied.', 'good');
+  toast(secs ? `Copied. This page empties the clipboard in ${secs} seconds if your browser lets it.` : 'Copied.', 'good');
   // Secrets: try to empty the clipboard after a while (the browser may refuse if the tab isn't in front).
-  if (secs) { clearTimeout(clearer); clearer = setTimeout(() => navigator.clipboard?.writeText(' ').catch(() => {}), secs * 1000); }
+  if (secs) clearClipboard(secs);
   if (b.classList.contains('cp')) { // the kit's copy plate shows its own ✓ and a small "Copied" above it
     const r = b.getBoundingClientRect(), t = document.createElement('span'); t.className = 'cp-said'; t.textContent = 'Copied';
     t.style.left = `${r.left + r.width / 2}px`; t.style.top = `${r.top - 8}px`; document.body.append(t); setTimeout(() => t.remove(), 1500);

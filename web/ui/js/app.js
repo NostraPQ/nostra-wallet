@@ -4,9 +4,10 @@ import { $, $$, esc, eyes, icon, modal, nf, speed, toast, dropdowns } from './do
 import { ask, isUnlocked, lock, setAutoLock, setUnlocked, whenLocked } from './keys.js';
 import { idbGet } from './idb.js';
 import { DESKTOP, everyNode, host, useAdapter } from './host.js';
-import { accountActs, accountName, forgetFaucet, go, here, isWatch, loadAccount, loadData, me, netChip, netName, netSwitch, netTag, network, node, onNetSwitch, onTest, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
+import { accountActs, accountName, forgetFaucet, go, here, isWatch, loadAccount, loadData, me, netChip, netName, netSwitch, netTag, network, node, onNetSwitch, onTest, reopen, saveAccounts, shownAccounts, state, syncFiles, thisWallet, tryAgain } from './state.js';
 import { fileNetwork, fileProblem, networkNamed, webChoices } from '../../core/networks.js';
-import { MAX_ACCOUNTS, NAME_MAX, defaultName, nextIndex, cleanName, nameTaken } from '../../core/accounts.js';
+import { MAX_ACCOUNTS, NAME_MAX, defaultName, nextIndex, cleanName, nameTaken, sameName } from '../../core/accounts.js';
+import { heightProblem } from '../../core/trust.js';
 import { readLink } from '../../core/money.js';
 import { applyTheme, effectiveTheme, setTheme } from './theme.js';
 import { animate, grain, lockup, stagePlain } from './scene.js';
@@ -27,13 +28,13 @@ const KEYS = NAV.filter(n => n[0] !== 'grp').map(n => n[0]);
 // Reload once to pick up the new page. The session keeps which build already reloaded (app.js's own hash), so a
 // broken file can't loop, and a later update still gets its one reload.
 const BUILD = document.querySelector('script[type="module"][src$="app.js"]')?.integrity || 'dev';
-const stale = e => { if (sessionStorage.getItem('nostra-wallet-reloaded') !== BUILD) { sessionStorage.setItem('nostra-wallet-reloaded', BUILD); location.reload(); } throw e; };
+const stale = e => { if (navigator.onLine !== false && sessionStorage.getItem('nostra-wallet-reloaded') !== BUILD) { sessionStorage.setItem('nostra-wallet-reloaded', BUILD); location.reload(); } throw e; };
 const later = (file, name) => (...args) => ({ later: import(file).then(m => { sessionStorage.removeItem('nostra-wallet-reloaded'); return m[name](...args); }, stale) });
 const overview = later('./screens/overview.js', 'overview'), send = later('./screens/wallet.js', 'send'), receive = later('./screens/wallet.js', 'receive'),
   history = later('./screens/wallet.js', 'history'), payment = later('./screens/wallet.js', 'payment'), security = later('./screens/security.js', 'security'), settings = later('./screens/settings.js', 'settings');
-const OPEN = { overview, send, receive, history, security, settings };
-const ALIAS = { home: 'overview', portfolio: 'history/charts' };
-const BEFORE = { welcome, create, restore, import: importOld, watch };
+const OPEN = { __proto__: null, overview, send, receive, history, security, settings };
+const ALIAS = { __proto__: null, home: 'overview', portfolio: 'history/charts' };
+const BEFORE = { __proto__: null, welcome, create, restore, import: importOld, watch };
 // Watch-only: an address and no keys. These screens work; Send and the key parts of Security explain why not.
 const WATCH_OK = ['overview', 'receive', 'history', 'settings', 'send', 'security'];
 
@@ -221,12 +222,14 @@ function putBack(view, place, mine) {
   };
   step();
 }
+// A link cut short can end in half a % code: it reads as nothing, and the screen still opens.
+const decoded = v => { try { return decodeURIComponent(v ?? ''); } catch { return ''; } };
 function pick() {
   const [, raw = '', ...rest] = location.hash.split('/');
   const arg = rest.join('/') || undefined;
   if (ALIAS[raw]) { location.replace(`#/${ALIAS[raw]}`); return null; }
   // A payment request link (#/pay/nostra:0x…?amount=…): kept, then Send fills itself in.
-  if (raw === 'pay') { const link = readLink(decodeURIComponent(arg ?? '')); if (link) state.payLink = link; else setTimeout(() => toast('That payment link can’t be read, so nothing was filled in.', 'bad'), 600); location.replace('#/send'); return null; }
+  if (raw === 'pay') { const link = (/^(web\+)?nostra:|^0x/i.test(arg ?? '') && readLink(arg)) || readLink(decoded(arg)); if (link) state.payLink = link; else setTimeout(() => toast('That payment link can’t be read, so nothing was filled in.', 'bad'), 600); location.replace('#/send'); return null; }
   const name = raw.split('?')[0];
   // Inside the app start screens are plain pages: no stage, logo or picture.
   stagePlain(inside());
@@ -256,7 +259,7 @@ function pick() {
     if (name === 'history' && txId(arg)) { location.replace(`#/tx/${txId(arg)}`); return null; } // the payment page's old address
     if (name === 'tx') return payment(txId(arg) ?? '');
     if (!WATCH_OK.includes(name)) { location.replace('#/overview'); return null; }
-    return OPEN[name](arg ? decodeURIComponent(arg) : undefined);
+    return OPEN[name](arg ? decoded(arg) : undefined);
   }
   if (name === 'settings' && !isUnlocked()) return settings();
   if (BEFORE[name] && !(name === 'restore' && state.replacing)) { location.replace('#/overview'); return null; }
@@ -265,7 +268,7 @@ function pick() {
   if (name === 'history' && txId(arg)) { location.replace(`#/tx/${txId(arg)}`); return null; } // the payment page's old address
   if (name === 'tx') return payment(txId(arg) ?? '');
   if (!OPEN[name]) { location.replace('#/overview'); return null; }
-  return OPEN[name](arg ? decodeURIComponent(arg) : undefined);
+  return OPEN[name](arg ? decoded(arg) : undefined);
 }
 
 function shell() {
@@ -310,7 +313,7 @@ function shell() {
 // Either way the screen stays where it is and its numbers swap in place.
 async function openWallet(id, password = '') {
   const w = state.wallets.list.find(x => x.id === id); if (!w) throw new Error('That wallet isn’t in this browser any more.');
-  if (w.kind === 'watch') { if (isUnlocked()) quietLock(); }
+  if (w.kind === 'watch') { await host.useWallet(id); if (isUnlocked()) quietLock(); } // first the choice: if that fails, nothing has changed
   else {
     const vault = await idbGet(`vault:${id}`); if (!vault) throw new Error('That wallet’s file couldn’t be read.');
     const saved = await idbGet(`data:${id}:accounts`).catch(() => null), seen = await idbGet(`data:${id}:network`).catch(() => '');
@@ -325,15 +328,17 @@ async function openWallet(id, password = '') {
     try { await reopen(); if (state.vault?.address !== info.main) throw new Error('That wallet’s file changed while it was opening. Open it again.'); }
     catch (e) { quietLock(); throw e; }
     state.info = info; state.active = info.account ?? 0; setUnlocked();
-    toast(`${w.name} is open.`, 'good'); accountsChanged(); loadAccount().catch(() => {});
+    toast(`${w.name} is open.`, 'good'); render(); loadAccount().catch(() => {});
     return;
   }
-  await host.useWallet(id); await reopen(); state.adding = false;
-  toast(`Watching ${w.name}.`, 'good'); accountsChanged(); loadAccount().catch(() => {});
+  await reopen(); state.adding = false;
+  toast(`Watching ${w.name}.`, 'good'); render(); loadAccount().catch(() => {});
 }
 // After an account change: Settings redraws just its Accounts group (so the page doesn't jump to the top);
 // every other screen draws again for the account now in use.
 const accountsChanged = () => { if (screenOf() === 'settings') { shell(); dispatchEvent(new Event('accounts')); } else render(); };
+// A new name changes no numbers: on Send, what is typed stays.
+const renamed = () => (screenOf() === 'send' ? shell() : accountsChanged());
 const kept = () => (DESKTOP ? 'computer' : 'browser');
 const takenSay = t => `${t.hidden ? 'A hidden account' : 'Another account'} is already called “${t.name}”. Pick a different name.`;
 async function useAccount(index, say = true) {
@@ -375,7 +380,9 @@ function newAccount() {
       d.busy = false; d.close();
       await useAccount(index, false);
       toast(`${name} is ready and in use.`, 'good');
-    } catch (err) { d.busy = false; no.disabled = false; d.yes.disabled = false; d.yes.textContent = 'Try again'; d.fail(err.message); }
+    } catch (err) {
+      if (state.active !== index) state.accounts = state.accounts.filter(a => a.index !== index); // not kept: tried again from the start
+      d.busy = false; no.disabled = false; d.yes.disabled = false; d.yes.textContent = 'Try again'; d.fail(err.message); }
   };
 }
 // Saves a new name. Returns what went wrong, or '' when it's saved.
@@ -386,7 +393,7 @@ async function setName(index, raw) {
   if (name === a.name) return '';
   const was = a.name; a.name = name;
   try { await saveAccounts(); } catch (e) { a.name = was; return `The name wasn’t saved: ${e.message}`; }
-  accountsChanged(); toast(`Renamed to ${name}.`, 'good');
+  renamed(); toast(`Renamed to ${name}.`, 'good');
   return '';
 }
 function renameAccount(index = state.active) {
@@ -446,7 +453,7 @@ async function findAccounts(say = () => {}) {
   if (found.length) accountsChanged();
   // What was looked at, in words, for the line under the accounts.
   const asked = nodes.map(n => n.label).filter(l => l && !away.has(l)), missed = [...away].filter(Boolean);
-  found.none = `No other used accounts${asked.length ? ` on the ${asked.join(' or the ')}` : ''}.${missed.length ? '' : ' Everything from your words is here.'}`;
+  found.none = `No other used accounts${asked.length ? ` on the ${asked.join(' or the ')}` : ''}.${missed.length ? '' : ' The search stops after five unused accounts in a row.'}`;
   found.missed = missed.length ? ` The ${missed.join(' and the ')} didn’t answer, so it wasn’t checked.` : '';
   return found;
 }
@@ -472,12 +479,12 @@ function renameWallet(id) {
   f.onsubmit = async e => {
     e.preventDefault();
     const fail = t => { say.textContent = t; say.className = 'say bad'; f.nm.setAttribute('aria-invalid', 'true'); f.nm.focus(); };
-    if (!f.nm.value.trim()) return fail('Give it a name, so you can tell it from the others.');
+    if (!f.nm.value.trim() || cleanName(f.nm.value, -1) === defaultName(-1)) return fail('Give it a name, so you can tell it from the others.');
     const name = cleanName(f.nm.value, 0);
-    const taken = state.wallets.list.find(x => x.id !== id && x.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+    const taken = state.wallets.list.find(x => x.id !== id && sameName(x.name, name));
     if (taken) return fail(`Another wallet is already called “${taken.name}”. Pick a different name.`);
     try { await host.renameWallet(id, name); } catch (err) { return fail(err.message); }
-    state.wallets = await host.wallets(); d.close(); accountsChanged(); toast(`Renamed to ${name}.`, 'good');
+    state.wallets = await host.wallets(); d.close(); renamed(); toast(`Renamed to ${name}.`, 'good');
   };
 }
 // Removing deletes the locked file from this browser. For a wallet with keys, the 24 words (or its file and password)
@@ -543,7 +550,10 @@ async function render() {
     window.history.replaceState({ ...window.history.state, step: `${Date.now().toString(36)}-${++steps}`, ...(from && { txFrom: from }) }, '');
   } else if (location.hash !== cameFrom) place = places.get(stepKey()) ?? null; // a step come back to
   let screen = pick(); if (!screen) return; // the address was corrected; hashchange draws again
-  if (screen.later) { screen = await screen.later; if (mine !== drawn) return; }
+  if (screen.later) {
+    try { screen = await screen.later; } catch { if (mine === drawn) toast('This screen couldn’t be loaded. Check your internet connection, then reload the page.', 'bad'); return; }
+    if (mine !== drawn) return;
+  }
   ends.forEach(end => end()); ends = [];
   current = screen;
   closeNav();
@@ -604,7 +614,7 @@ let checking = false, lastTip = { id: null, at: 0 };
 // The node connection as a small dot on the wallet picture in the rail (green, amber, red), said in words too.
 function netState(kind, text) {
   NET.kind = kind === 'up' ? 'up' : kind === 'down' ? 'down' : 'soon';
-  NET.say = NET.kind === 'up' ? 'Connected to the node' : NET.kind === 'down' ? (/^offline$/i.test(text) ? 'Offline: the node can’t be reached' : `Offline: ${text}`) : `Reconnecting: ${text}`;
+  NET.say = NET.kind === 'up' ? 'Connected to the node' : NET.kind === 'down' ? (/^offline$/i.test(text) ? 'Offline: no answer from the node' : text) : text;
   $$('.sgdot').forEach(d => { d.className = `sgdot ${NET.kind}`; d.title = NET.say; });
   wire('#acct', b => { if (b.dataset.label) b.setAttribute('aria-label', `${b.dataset.label}. ${NET.say}`); });
   wire('#net', el => { el.className = `netstate ${kind}`; el.title = text; const t = el.querySelector('.txt'); if (t) t.textContent = text; });
@@ -668,16 +678,17 @@ const ONE_ONLY = {
   testnet: { title: 'This wallet works on the testnet only.', line: 'It holds keys without 24 words, from an older wallet. It can’t send on the mainnet, so don’t receive mainnet coins with it. Make a wallet with 24 words for that.', go: 'Go to the testnet' },
   mainnet: { title: 'This wallet works on the mainnet only.', line: 'It holds keys without 24 words, from an older wallet. It can’t send on the testnet. Make a wallet with 24 words for that.', go: 'Go to the mainnet' },
 };
+const OTHER_FILE = 'This wallet is for another network';
 function offline(error, wrong = null, behind = '') {
   document.body.classList.toggle('is-offline', Boolean(error || wrong));
   wire('#offline', el => {
-    const only = !DESKTOP && wrong && !error && network().problem === '' ? ONE_ONLY[networkNamed(fileNetwork(state.vault, state.seen))?.id] : null;
+    const only = !DESKTOP && wrong?.[0] === OTHER_FILE && !error && network().problem === '' ? ONE_ONLY[networkNamed(fileNetwork(state.vault, state.seen))?.id] : null;
     el.classList.toggle('choice', Boolean(only)); el.setAttribute('role', only ? 'region' : 'alert');
     if (only) { // nothing is broken: a calm note, not an error
       if (el.dataset.only !== only.title || el.hidden) { el.dataset.only = only.title; el.classList.remove('calm', 'net'); el.innerHTML = `<div class="ch-t"><b>${only.title}</b><span>${only.line}</span></div><div class="row"><button class="btn main" type="button" data-n="${networkNamed(fileNetwork(state.vault, state.seen)).id}">${only.go}</button></div>`; }
       el.hidden = false; document.body.classList.remove('is-offline'); return;
     }
-    delete el.dataset.only;
+    delete el.dataset.only; if (!error) delete el.dataset.says;
     el.classList.toggle('calm', Boolean(behind && !wrong && !error));
     el.classList.toggle('net', Boolean(wrong)); // another network: the reason stays in view on every screen
     if (behind && !wrong && !error) { // not a fault, but what the wallet shows may be old or not real
@@ -692,12 +703,16 @@ function offline(error, wrong = null, behind = '') {
     }
     if (!error) { el.hidden = true; return; }
     const where = DESKTOP ? (state.settings?.node ?? 'the saved address') : new URL(node.base, location.href).href;
-    el.innerHTML = `<div><b>Can’t reach the node</b><span>Tried <span class="mono">${esc(where)}</span>. ${DESKTOP ? 'Start the node, or change its address in Settings.' : 'The website’s node isn’t answering. Try again in a moment.'}</span></div>
+    const why = `${error.message || 'It didn’t answer.'}`, says = `${why}|${where}|${Boolean(state.status)}`;
+    if (!el.hidden && el.dataset.says === says) return; // the same as before: the button keeps its focus, and nothing is read out again
+    el.dataset.says = says;
+    el.innerHTML = `<div><b>No usable answer from the node</b><span>${esc(why)} Asked <span class="mono">${esc(where)}</span>.${DESKTOP ? ' Start the node, or change its address in Settings.' : ''}${state.status ? ' What you see here is from its last answer.' : ''}</span></div>
       <div class="row">${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
     el.querySelector('[data-retry]').onclick = () => check(); nodeForm(el);
     el.hidden = false;
   });
 }
+let refused = false; // the last answer was from a node this wallet doesn't use
 async function check() {
   if (checking) return; checking = true;
   try {
@@ -714,18 +729,24 @@ async function check() {
     // on every network; one with keys alone keeps to its own (core/networks.js). Otherwise nothing is signed or sent.
     const read = network(), mine = read.network && !read.problem ? fileProblem(state.vault, read.network, state.seen, state.info?.kind) : '';
     state.wrongNet = read.problem ? `${read.text} Nothing is signed or sent here.` : mine;
-    const wrong = read.problem ? ['This node is on another network', state.wrongNet] : mine ? ['This wallet is for another network', mine] : null;
+    const mad = !read.problem && read.network ? heightProblem(read.network, now.height) : ''; // a block the clock can't explain (core/trust.js)
+    if (mad && now.height > 0) state.wrongNet = `${mad.replace(' Nothing was signed.', '')} Nothing is signed or sent here.`;
+    const wrong = mad && now.height > 0 ? ['This node’s newest block can’t be right', `${mad.replace(' Nothing was signed.', '')} Nothing is signed or sent here. Check this device’s clock too.`] : read.problem ? ['This node is on another network', state.wrongNet] : mine ? [OTHER_FILE, mine] : null;
     // A node that is still reading the chain, or a private practice network, is said plainly: what shows may be old or not real.
     const practice = read.network?.kind === 'practice', catching = now.synced === false && !practice;
     const behind = catching ? ['This node is still catching up', `It is at block ${nf(now.height)} and is still reading the chain from other nodes. Balances and payments here may be out of date until it has caught up.`]
       : practice ? ['Practice network', `This node is on “${read.network.name}”, a private network for developers, not the Nostra testnet.`] : '';
-    netState(read.problem ? 'down' : quiet || catching ? 'sync' : 'up', read.problem ? 'Another network' : catching ? `Catching up, at block ${nf(now.height)}` : quiet ? `Waiting for blocks, at ${nf(now.height)}` : `Connected, block ${nf(now.height)}`);
+    netState(mad && now.height > 0 ? 'down' : read.problem ? 'down' : quiet || catching ? 'sync' : 'up', mad && now.height > 0 ? 'The node’s newest block can’t be right' : read.problem ? 'Another network' : catching ? `Catching up, at block ${nf(now.height)}` : quiet ? `Waiting for blocks, at ${nf(now.height)}` : `Connected, block ${nf(now.height)}`);
     offline(null, wrong, behind);
-    if ((changed || first) && !read.problem && current?.live && (isUnlocked() || isWatch())) await freshen();
+    // A node that was refused (another network, a mad block) and is right again: the screen refreshes now, not at the next block.
+    const back = refused; refused = Boolean(read.problem || (mad && now.height > 0));
+    if (((changed && !mad) || first || (back && !refused) || $('#loadfail')) && !read.problem && current?.live && (isUnlocked() || isWatch())) await freshen();
+    else if ((changed || first) && current?.conn) current.conn(); // Settings while locked
   } catch (e) {
-    state.online = false;
+    const was = state.online; state.online = false;
     netState('down', 'Offline');
     offline(e);
+    if (was !== false) current?.conn?.(); // Settings' Connection box says so too
   }
   checking = false;
 }
@@ -743,7 +764,7 @@ async function minerPill() {
 // Keyboard: 1–6 open the screens, L locks, ? lists the keys.
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || document.body.classList.contains('bare') || document.body.classList.contains('adding') || document.querySelector('dialog[open]')) return;
-  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable], [role=listbox]')) return;
   if (/^[1-9]$/.test(e.key) && KEYS[Number(e.key) - 1]) { location.hash = `#/${KEYS[Number(e.key) - 1]}`; e.preventDefault(); }
   else if (e.key === 'l' || e.key === 'L') { if (isUnlocked()) lock(); }
   else if (e.key === '[') { if (matchMedia('(min-width: 861px)').matches) { fold(); e.preventDefault(); } }
@@ -760,13 +781,28 @@ whenLocked(() => {
   // Nothing of the open wallet stays on screen or within reach: a signed payment waiting for "Send", the Wallets
   // list with its names and balances, any other dialog.
   for (const dlg of document.querySelectorAll('dialog[open]')) { try { dlg.close(); } catch { dlg.remove(); } }
-  state.paying = false; state.payWait = null;
+  state.paying = false; state.payWait = null; state.draft = null;
+  // Words of a wallet that wasn't finished are gone with the lock: said, so a paper with them isn't trusted.
+  if (state.adding) toast('The wallet locked while you were away, so this step starts again. If you wrote down new words before, don’t use them: they are no longer valid.', 'bad');
   render();
 });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFiles(); }); // what another tab saved meanwhile
+// Browser translation leaves addresses, ids and commands alone.
+new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) if (n.querySelectorAll) for (const el of [...(n.matches('.mono, code') ? [n] : []), ...n.querySelectorAll('.mono:not([translate]), code:not([translate])')]) { el.setAttribute('translate', 'no'); el.classList.add('notranslate'); } }).observe(document.body, { childList: true, subtree: true });
 addEventListener('hashchange', render);
 addEventListener('redraw', render);
 addEventListener('mining', minerPill);
 addEventListener('nodechange', () => check()); // Settings saved another node: ask it now, not at the next tick
+
+// Up to 19d the offline helper kept older versions' modules beside the new ones and offered the older first; the browser refuses
+// those, so the page stayed empty offline until the new helper (sw.js) had everything. Those older modules go at once.
+async function dropOldModules() {
+  const { imports } = JSON.parse(document.querySelector('script[type=importmap]').textContent), now = new Set(Object.values(imports));
+  for (const name of await caches.keys()) if (name.startsWith('nostra-wallet-shell-')) {
+    const store = await caches.open(name);
+    for (const r of await store.keys()) { const u = new URL(r.url); if (u.pathname in imports && !now.has(u.pathname + u.search)) await store.delete(r); }
+  }
+}
 
 // The first screen is up once its styles, fonts and picture are in (at most 1.5 s): "booted" tells the loader
 // (ui/js/load.js) it may glide the N into the logo, so the screen never jumps as it appears.
@@ -823,6 +859,7 @@ async function start() {
   // The node's status, the account and the first screen's files are all asked for at once, not one after another.
   // render() draws the screen as soon as its file is in; whichever finishes last fills in the numbers.
   if (me() && (isWatch() || isUnlocked())) loadAccount().catch(() => {});
+  netState('sync', 'Connecting…'); // the right network's name before its first answer
   await Promise.all([check(), render()]);
   await firstPaint();
   // Every 3 s while the wallet is in view; every 30 s while the tab is hidden, and at once when it comes back.
@@ -833,6 +870,11 @@ async function start() {
   warmUp();
   // The miner lives in its own app now; the wallet no longer starts or shows one.
   // Website mode: the offline helper, so the wallet opens as an installed app without a connection.
-  if (!DESKTOP && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (!DESKTOP && 'serviceWorker' in navigator && isSecureContext) {
+    // Only this wallet's own helper file may stay installed.
+    navigator.serviceWorker.getRegistrations().then(all => { for (const r of all) { const w = r.active ?? r.waiting ?? r.installing; if (w && new URL(w.scriptURL).pathname !== '/sw.js') r.unregister(); } }).catch(() => {});
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    dropOldModules().catch(() => {});
+  }
 }
 start();

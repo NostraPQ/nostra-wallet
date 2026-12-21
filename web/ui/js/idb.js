@@ -7,7 +7,7 @@ let opening = null;
 const open = () => (opening ??= new Promise((yes, no) => {
   const r = indexedDB.open(DB, 1);
   r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-  r.onsuccess = () => yes(r.result);
+  r.onsuccess = () => { r.result.onclose = () => { opening = null; }; yes(r.result); }; // closed by the browser (its data was cleared): opened again next time
   r.onerror = () => { opening = null; no(new Error('This browser won’t let the page save. Private windows often don’t.')); };
 }));
 const run = async (mode, f) => {

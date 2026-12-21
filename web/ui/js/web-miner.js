@@ -5,7 +5,7 @@ export const WEB_CORES = Math.max(1, (navigator.hardwareConcurrency || 2) - 1);
 // The work a node hands out must pay the address being mined for: a block header is version 1 | height 4 | previous 32 |
 // payments 32 | miner 32 | time 8 | nonce 8 (117 bytes, chain/block.js), and its reward goes to the miner bytes 69..101,
 // whatever address the work was asked for. Work that pays another address, or isn't a header, is refused and said
-// (GHSA-pp9g, 16 Dec 2026; also GHSA-53gh and WL-02).
+// (private reports, December 2026).
 export function templateProblem(header, target, address) {
   const h = String(header ?? '').replace(/^0x/, '').toLowerCase(), t = String(target ?? '').replace(/^0x/, '').toLowerCase();
   if (!/^[0-9a-f]{234}$/.test(h) || h.slice(0, 2) !== '01') return 'The node sent work that isn’t a Nostra block header. Nothing was mined with it.';

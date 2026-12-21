@@ -77,7 +77,7 @@ function passView() {
     <div class="ws-b"><div class="ws-card ws-plain"><span class="ws-pic">${sigil(w.address, 44)}</span><div class="ws-t"><b>${esc(w.name)}</b><span class="mono">${esc(cut(w.address, 6, 4))}</span></div></div>
       <form id="ws-pw" class="ws-form"><label>Password<input type="password" name="p" autocomplete="current-password" required enterkeyhint="go"></label><p class="say" role="status"></p>
         <div class="row gap"><button class="btn main">${target.then === 'remove' ? 'Open, then remove' : 'Open wallet'}</button><button class="btn" type="button" data-view="list">Cancel</button></div></form>
-      <p class="ws-lead fine">${isWatch() ? 'The watched address closes first: one wallet is open at a time.' : `${esc(thisWallet()?.name ?? 'The open wallet')} logs out first: only one wallet’s keys are ever in memory.`}</p></div>`;
+      <p class="ws-lead fine">${isWatch() ? 'The watched address closes first: one wallet is open at a time.' : isUnlocked() ? `${esc(thisWallet()?.name ?? 'The open wallet')} logs out first: only one wallet’s keys are ever in memory.` : ''}${target.then === 'remove' ? ' Forgot the password? On the unlock screen, “Restore from your 24 words” sets a new one first.' : ''}</p></div>`;
 }
 
 // the first useful control of a view: the password field, the account in use, or the first way to add a wallet
@@ -174,7 +174,7 @@ async function onClick(e) {
   const t = e.target.closest('button'); if (!t) { if (e.target === d) close(); return; }
   const ds = t.dataset;
   if (ds.close !== undefined) close();
-  else if (ds.view) draw(ds.view, ds.view === 'list' ? -1 : 1);
+  else if (ds.view) { if (ds.view === 'list' && !isUnlocked() && !isWatch()) close(); else draw(ds.view, ds.view === 'list' ? -1 : 1); } // locked: the list, with its names and balances, stays closed
   else if (ds.more || ds.amore !== undefined) { if (t.getAttribute('aria-expanded') === 'true') shut(); else pop(t); }
   else if (ds.aren !== undefined) { const i = Number(ds.aren); close(() => accountActs.rename(i)); }
   else if (ds.ahide !== undefined) { const i = Number(ds.ahide); close(() => accountActs.hide(i)); }
@@ -201,7 +201,7 @@ async function onClick(e) {
   }
   else if (ds.wren) { const id = ds.wren; close(() => accountActs.renameWallet(id)); }
   else if (ds.save) {
-    const id = ds.save, v = id === state.wallets.current ? state.vault : await idbGet(`vault:${id}`).catch(() => null);
+    const id = ds.save, v = await idbGet(`vault:${id}`).catch(() => null) ?? (id === state.wallets.current ? state.vault : null); // as it is kept now: another tab may have changed its password
     if (!v) { toast('That wallet file couldn’t be read.', 'bad'); return; }
     download(`nostra-wallet-${String(v.address).slice(-6)}.json`, JSON.stringify(v, null, 2)); toast(state.wallets.list.find(x => x.id === id)?.kind === 'watch' ? 'Saved. It holds the address only, no keys.' : 'Wallet file saved. It opens with its password.', 'good');
     shut();
@@ -220,6 +220,8 @@ async function onClick(e) {
 // Opens the sheet. 'add' starts at the ways to add a wallet.
 export function openSheet(start = 'list') {
   if (d?.open) { draw(start); return; }
+  // another tab may have added, renamed or removed a wallet
+  host.wallets().then(w => { const was = JSON.stringify(state.wallets.list); state.wallets = w; if (JSON.stringify(w.list) !== was && d?.open && view === 'list') draw(); }, () => {});
   d = document.createElement('dialog'); d.className = 'wsheet'; d.setAttribute('aria-labelledby', 'ws-title');
   document.body.append(d);
   d.addEventListener('click', onClick);
