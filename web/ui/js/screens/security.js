@@ -4,7 +4,7 @@ import { fromHex, toHex } from '/chain/bytes.js';
 import { KDF, MIN_PASSWORD, passwordProblem } from '../../../core/password.js';
 import { $, copyBtn, download, esc, icon, kb, modal, onSubmit, toast } from '../dom.js';
 import { ask, autoLockMinutes, lock, setAutoLock } from '../keys.js';
-import { forgetFaucet, go, here as netHere, host, isWatch, loading, me, needs, net, node, page, reopen, state, tabs, thisWallet } from '../state.js';
+import { forgetFaucet, freshVault, go, here as netHere, host, isWatch, loading, me, needs, net, node, page, reopen, state, tabs, thisWallet } from '../state.js';
 import { classify, SOURCES } from '../../../core/exposure.js';
 import { WAITS } from '../../../core/recovery.js';
 import { addressProblem, cut } from '../../../core/money.js';
@@ -51,14 +51,14 @@ export function security(tab = 'keys') {
         const asks = r.verdict === 'if-spent' ? r.chain : '';
         document.querySelectorAll('.xr-srcs [data-src]').forEach(s => s.classList.toggle('off', !!a && r.verdict !== 'unknown' && s.dataset.src !== asks));
       };
-      $('#exf').a.addEventListener('input', route);
+      $('#exf').a.addEventListener('input', () => { route(); $('#exout').innerHTML = ''; }); // the last answer belongs to the last address
       $('#exf').onsubmit = e => {
         e.preventDefault(); route();
         const a = e.target.a.value.trim(), r = classify(a), [cls, word] = VERDICT[r.verdict];
         const src = SOURCES[r.chain];
         $('#exout').innerHTML = `<div class="verdict mt"><div class="row" style="gap:10px;align-items:center"><span class="tag ${cls}">${word}</span>${r.type ? `<b>${esc(r.type)}</b>` : ''}</div><p class="sub" style="margin-top:8px">${esc(r.why)}</p>
           ${r.verdict === 'if-spent' && src ? `<div class="note mt"><div><b>Has it spent?</b>That needs ${esc(src.name)}, which would be asked for ${esc(src.reads)}. The lookup isn’t switched on yet. <button class="btn sm" type="button" disabled>Look it up online</button> ${needs('Not switched on')}</div></div>` : ''}
-          ${r.verdict === 'exposed' || r.verdict === 'if-spent' ? `<p class="hint">${r.verdict === 'if-spent' ? 'To cover both cases, move' : 'Move'} coins you’re keeping long-term to a fresh address that has never spent, and don’t reuse it.</p>` : ''}</div>`;
+          ${r.verdict === 'exposed' || r.verdict === 'if-spent' ? `<p class="hint">${r.verdict === 'if-spent' ? 'To cover both cases, move coins you’re keeping long-term to a fresh address that has never spent, and don’t reuse it.' : 'Move coins you’re keeping long-term to a fresh address that starts with bc1q, and don’t reuse it. A new bc1p address shows its key too.'}</p>` : ''}</div>`;
       };
     },
   };
@@ -88,7 +88,7 @@ export function security(tab = 'keys') {
         if (at !== node) return;
         $('#recout').innerHTML = `<dl class="kv mt"><div><dt>This account</dt><dd class="mono">${esc(cut(r.address, 12, 8))} ${copyBtn(r.address, 'Copy address')}</dd></div><div><dt>Backup</dt><dd class="mono">${esc(cut(r.backup, 12, 8))} ${copyBtn(r.backup, 'Copy address')}</dd></div><div><dt>Waiting time</dt><dd>${r.days} days</dd></div><div><dt>Signed by</dt><dd>Both keys: ${kb(r.latticeSignature.length / 2)} + ${kb(r.hashSignature.length / 2)}</dd></div></dl>
           <div class="row gap"><button class="btn main" type="button" disabled>Send the recovery rule</button>${needs()}</div>`;
-        $('#recf .say').textContent = 'Signed and checked here. Nothing was sent.';
+        $('#recf .say').textContent = 'Signed here. Nothing was sent.';
       });
     },
   };
@@ -100,7 +100,7 @@ export function security(tab = 'keys') {
           <form id="showf" class="mt" style="max-width:380px"><label>Password<input type="password" name="p" autocomplete="current-password" required></label><p class="say" role="status"></p><div class="row gap"><button class="btn main">Show my words</button></div></form>
           <div id="words" hidden></div>
           <div class="divide"></div><h3 class="h-sm">${icon('check')} Check my backup</h3><p class="sub" style="margin-top:4px">Type three words from your paper. They’re checked here and never shown.</p>
-          <form id="chk" class="mt"><div class="fgrid3" id="picks"></div><p class="say" role="status"></p><div class="row gap"><button class="btn">Check these words</button><button class="btn ghost" type="button" id="others">Ask for other words</button></div></form>`
+          <form id="chk" class="mt"><div class="fgrid3" id="picks"></div><p class="say" role="status"></p><div class="row gap"><button class="btn" type="submit">Check these words</button><button class="btn ghost" type="button" id="others">Ask for other words</button></div></form>`
         : `<p class="sub">This wallet came from an older file that holds the keys but no words. To get a word backup, make a new wallet and send your coins to it.</p><div class="row gap"><a class="btn" href="#/security/file">Save the wallet file</a></div>`}
       </div></div>
       <div class="s5 stackv"><div class="note warn"><div><b>Keep them offline</b>Write them on paper, in order. Don’t photograph them or store them online. Nobody can give them back if they’re lost.</div></div>
@@ -128,8 +128,9 @@ export function security(tab = 'keys') {
         const { words } = await ask('phrase', { vault: state.vault, password: $('#showf').p.value });
         $('#showf').hidden = true; const box = $('#words'); box.hidden = false;
         box.innerHTML = `<ol class="words mt notranslate" translate="no">${words.map(w => `<li>${esc(w)}</li>`).join('')}</ol><div class="row gap"><button class="btn" id="hidew" type="button">Hide them</button><span class="hint" style="margin:0">They hide by themselves after 2 minutes.</span></div>`;
-        $('#hidew').onclick = () => { box.innerHTML = ''; box.hidden = true; $('#showf').hidden = false; $('#showf').reset(); };
-        setTimeout(() => $('#hidew')?.click(), 120_000);
+        let hide = 0;
+        $('#hidew').onclick = () => { clearTimeout(hide); box.innerHTML = ''; box.hidden = true; $('#showf').hidden = false; $('#showf').reset(); };
+        hide = setTimeout(() => $('#hidew')?.click(), 120_000);
       });
     },
   };
@@ -142,7 +143,7 @@ export function security(tab = 'keys') {
         <label>New password<input type="password" name="p1" autocomplete="new-password" required minlength="${MIN_PASSWORD}"></label><label>New password again<input type="password" name="p2" autocomplete="new-password" required></label></div>
         <p class="say" role="status"></p><div class="row gap"><button class="btn main">Change password</button></div></div></form>
       <div class="k-panel sheet s5"><div class="sheet-h"><h3>${icon('clock')} Auto-lock</h3></div><div class="sheet-b">
-        <p class="sub">The wallet locks itself after this long without a click or a key press. Locking wipes the keys from memory.${host.kind === 'desktop' ? ' The miner keeps going.' : ''}</p>
+        <p class="sub">The wallet locks itself after this long without a click or a key press. It also locks after a minute out of view, and when the computer sleeps. Locking wipes the keys from memory.</p>
         <label class="mt">Lock after<select id="auto">${[1, 5, 10, 15, 30, 60].map(m => `<option value="${m}"${m === autoLockMinutes() ? ' selected' : ''}>${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select></label>
         <p class="hint">Press <kbd>L</kbd> anywhere to lock at once.</p></div></div>
     </div>`,
@@ -152,13 +153,16 @@ export function security(tab = 'keys') {
         const f = $('#pwf');
         if (f.p1.value !== f.p2.value) throw new Error('The two new passwords are different.');
         const p = passwordProblem(f.p1.value); if (p) throw new Error(p);
+        if (f.p1.value === f.old.value) throw new Error('That is the password you have now. Choose a different one.');
+        await freshVault(); // another tab may have changed it already
         const { vault } = await ask('changePassword', { vault: state.vault, password: f.old.value, newPassword: f.p1.value });
         await host.saveVault(vault, false, await ask('fileProof', { data: vault.data })); state.vault = vault; f.reset();
         toast('Password changed. The wallet file is locked with the new one.', 'good');
       });
       $('#auto').onchange = async e => {
         const m = Number(e.target.value); setAutoLock(m);
-        state.settings = await host.saveSettings({ ...state.settings, autoLock: m }); toast(`Locks after ${m} minute${m > 1 ? 's' : ''}.`, 'good');
+        try { state.settings = await host.saveSettings({ ...state.settings, autoLock: m }); toast(`Locks after ${m} minute${m > 1 ? 's' : ''}.`, 'good'); }
+        catch { toast(`Locks after ${m} minute${m > 1 ? 's' : ''} for this visit. This ${here} didn’t keep the choice.`, 'bad'); }
       };
     },
   };
@@ -175,7 +179,7 @@ export function security(tab = 'keys') {
     </div>`,
     run() {
       wireLock();
-      $('#exp').onclick = () => { download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); };
+      $('#exp').onclick = async () => { await freshVault(); download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); };
       $('#drop').onclick = () => {
         if (document.querySelector('dialog[open]')) return; // one at a time
         // The check is a typed phrase: no words from the 24-word backup are asked for here. The red
@@ -185,7 +189,7 @@ export function security(tab = 'keys') {
           title: 'Remove this wallet?',
           body: `<p><b>${esc(thisWallet()?.name ?? 'This wallet')}</b> <span class="mono">${esc(cut(state.vault.address, 8, 6))}</span></p><p class="sub mt">${host.kind === 'desktop' ? 'Removing it takes this wallet’s keys out of the app on this computer' : 'Removing it deletes this wallet’s keys from this browser'}. The coins can only come back with ${phrase ? 'the 24 words or a saved wallet file' : 'a saved wallet file and its password'}.</p>${host.kind === 'desktop' ? '<p class="hint mt">Its locked file is moved aside in the app’s folder, not erased.</p>' : ''}
             <div class="row gap mt"><button class="btn" type="button" id="rm-save">Save a copy first</button></div>
-            <label class="mt" for="rm-phrase">Type “${PHRASE}” to remove it</label><input id="rm-phrase" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" data-1p-ignore data-lpignore="true" placeholder="${PHRASE}">`,
+            <label class="mt" for="rm-phrase">Type “<span class="notranslate" translate="no">${PHRASE}</span>” to remove it</label><input id="rm-phrase" class="notranslate" translate="no" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" data-1p-ignore data-lpignore="true" placeholder="${PHRASE}">`,
           foot: '<p class="say" role="status"></p><button class="btn" type="button" data-no>Keep it</button><button class="btn danger main" type="button" data-yes disabled>Remove it</button>',
         });
         const yes = d.foot.querySelector('[data-yes]'), typed = d.el.querySelector('#rm-phrase');
@@ -218,10 +222,24 @@ export function security(tab = 'keys') {
         <div class="row gap"><button class="btn" id="prep" type="button" ${phrase ? '' : 'disabled'}>Prepare a key change</button></div>
         <p class="say" id="prepsay" role="status">${phrase ? (node.features.keyChange ? 'You can prepare and check the signed request here. Sending it from this wallet comes later. The terminal wallet can send a key change today.' : 'You can prepare and check the signed request now. Sending it needs chain support.') : 'Needs a wallet made from 24 words.'}</p><div id="change"></div></div></div>
       <div class="k-panel sheet s5"><div class="sheet-h"><h3>Keys stored once</h3>${node.features.keysOnce ? '<span class="tag ok">On</span>' : needs()}</div><div class="sheet-b">
-        <p class="sub">Today every payment carries both public keys, about 2 KB. With chain support, your next payment would store them on the chain and later payments would leave them out. Until you pay, nobody sees your public keys at all: the address is just their fingerprint.</p></div></div>
+        <p class="sub">${node.features.keysOnce ? 'Your first payment stores both public keys on the chain, about 2 KB. Later payments leave them out, so they cost less.' : 'Today every payment carries both public keys, about 2 KB. With chain support, your next payment would store them on the chain and later payments would leave them out.'} Until you pay, nobody sees your public keys at all: the address is just their fingerprint.</p></div></div>
     </div>`,
     async run() {
       wireLock();
+      $('#prep').onclick = async () => {
+        const at = node, shown = netHere().name;
+        const b = $('#prep'); b.disabled = true; $('#prepsay').className = 'say'; $('#prepsay').innerHTML = '<span class="spin"></span> Making the next keys and signing with both current keys…';
+        try {
+          // This network's account: its count of key changes and whether it keeps the keys (both per network).
+          const { nextNonce, generation, keysStored } = await at.account(me());
+          const r = await ask('keyChange', { network: net().name, nonce: nextNonce, generation: Number(generation ?? 0), keysStored: Boolean(keysStored), height: Number(state.status?.height ?? 0), signer: me(), confirmed: shown });
+          if (at !== node || !$('#change')) return;
+          $('#prepsay').textContent = node.features.keyChange ? 'Signed here. Nothing was sent: this wallet can’t send a key change yet.' : 'Signed here. This node can’t accept key changes yet, so nothing was sent.';
+          $('#change').innerHTML = `<dl class="kv mt"><div><dt>Keys</dt><dd>Generation ${r.from} → ${r.to}</dd></div><div><dt>New ML-DSA-65 key</dt><dd class="mono">${print(r.newLatticeKey)}</dd></div><div><dt>New SLH-DSA-SHA2-128s key</dt><dd class="mono">${print(r.newHashKey)}</dd></div><div><dt>Signed by</dt><dd>Both current keys: ${kb(r.latticeSignature.length / 2)} + ${kb(r.hashSignature.length / 2)}</dd></div></dl>
+            <div class="row gap"><button class="btn main" type="button" disabled>Send the key change</button>${node.features.keyChange ? needs('Comes later') : needs()}</div>`;
+        } catch (e) { if (at === node && $('#prepsay')) { $('#prepsay').textContent = e.message; $('#prepsay').className = 'say bad'; } }
+        b.disabled = false;
+      };
       const at = node; // the node this screen was drawn for
       try {
         // Key changes are counted by each network, so this network's own count says which keys are in use here.
@@ -232,20 +250,6 @@ export function security(tab = 'keys') {
         const card = (name, math, key, size) => `<div class="sig"><h4>${name} <span class="tag ok">Active</span></h4><p class="math">${math}</p><dl class="kv" style="margin-top:8px"><div><dt>Public key</dt><dd>${kb(key.length / 2)}</dd></div><div><dt>Fingerprint</dt><dd class="mono">${print(key)} ${copyBtn(print(key), 'Copy fingerprint')}</dd></div><div><dt>Signature size</dt><dd>${size}</dd></div></dl></div>`;
         $('#keys').innerHTML = card('ML-DSA-65', 'Lattice maths · FIPS 204', k.lattice, '3.3 KB') + card('SLH-DSA-SHA2-128s', 'Hash maths · FIPS 205', k.hash, '7.9 KB');
       } catch (e) { if (at === node && $('#keys')) $('#keys').innerHTML = `<p class="bad">${esc(e.message)}</p>`; }
-      $('#prep').onclick = async () => {
-        const at = node, shown = netHere().name;
-        const b = $('#prep'); b.disabled = true; $('#prepsay').innerHTML = '<span class="spin"></span> Making the next keys and signing with both current keys…';
-        try {
-          // This network's account: its count of key changes and whether it keeps the keys (both per network).
-          const { nextNonce, generation, keysStored } = await at.account(me());
-          const r = await ask('keyChange', { network: net().name, nonce: nextNonce, generation: Number(generation ?? 0), keysStored: Boolean(keysStored), height: Number(state.status?.height ?? 0), signer: me(), confirmed: shown });
-          if (at !== node || !$('#change')) return;
-          $('#prepsay').textContent = node.features.keyChange ? 'Signed and checked here. Nothing was sent: this wallet can’t send a key change yet.' : 'Signed and checked here. This node can’t accept key changes yet, so nothing was sent.';
-          $('#change').innerHTML = `<dl class="kv mt"><div><dt>Keys</dt><dd>Generation ${r.from} → ${r.to}</dd></div><div><dt>New ML-DSA-65 key</dt><dd class="mono">${print(r.newLatticeKey)}</dd></div><div><dt>New SLH-DSA-SHA2-128s key</dt><dd class="mono">${print(r.newHashKey)}</dd></div><div><dt>Signed by</dt><dd>Both current keys: ${kb(r.latticeSignature.length / 2)} + ${kb(r.hashSignature.length / 2)}</dd></div></dl>
-            <div class="row gap"><button class="btn main" type="button" disabled>Send the key change</button>${node.features.keyChange ? needs('Comes later') : needs()}</div>`;
-        } catch (e) { if (at === node && $('#prepsay')) { $('#prepsay').textContent = e.message; $('#prepsay').className = 'say bad'; } }
-        b.disabled = false;
-      };
     },
   };
 }

@@ -4,10 +4,10 @@ let W = null;
 let LIST = null; // the 2,048 words a backup can hold
 const wordTools = () => import('../../../core/backup-words.js').then(async m => { LIST ??= new Set((await import('../../../core/words.js')).WORDS); return (W = m); });
 import { MIN_PASSWORD, passwordProblem } from '../../../core/password.js';
-import { cut } from '../../../core/money.js';
-import { $, $$, copyText, download, esc, eyes, icon, modal, nf, onSubmit, popList, toast } from '../dom.js';
+import { cut, readLink } from '../../../core/money.js';
+import { $, $$, clearClipboard, copyText, download, esc, eyes, icon, modal, nf, onSubmit, popList, toast } from '../dom.js';
 import { ask, isUnlocked, setUnlocked } from '../keys.js';
-import { accountActs, go, homeNetwork, host, loadData, ownNetwork, netName, netSwitch, node, onNetSwitch, reopen, shownAccounts, state, thisWallet } from '../state.js';
+import { accountActs, freshVault, go, homeNetwork, host, loadData, ownNetwork, netName, netSwitch, node, onNetSwitch, reopen, shownAccounts, state, thisWallet } from '../state.js';
 import { lock } from '../keys.js';
 import { sigil } from '../sigil.js';
 import { addressProblem } from '../../../core/money.js';
@@ -24,6 +24,8 @@ const suggest = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), b =
 
 // A wallet made, restored or opened goes into the list next to the others. Restoring the open wallet's own words
 // (after a forgotten password) puts the new file in its place; a watched address that gets its keys becomes the full wallet.
+// Wipes the keys without drawing the screen again: the form, what was typed and the reason stay.
+const hush = () => { state.quietLock = true; try { lock(); } finally { state.quietLock = false; } };
 async function opened(result) {
   const sameOne = state.vault?.address === result.vault.address && state.vault?.type !== 'nostra-watch';
   const other = state.replacing && !sameOne && state.vault?.type !== 'nostra-watch' ? state.vault : null; // "Forgot the password?" with another wallet's words
@@ -33,7 +35,7 @@ async function opened(result) {
       await host.saveVault(result.vault, true, await ask('fileProof', { data: result.vault.data }));
     }
     else await host.addWallet(result.vault);
-  } catch (e) { lock(); throw e; } // the keys just made are wiped again
+  } catch (e) { hush(); throw e; } // the keys just made are wiped again
   state.wallets = await host.wallets();
   state.vault = result.vault; state.info = result;
   const added = state.adding; state.replacing = false; state.adding = false;
@@ -111,8 +113,8 @@ function wirePassword(form) {
   form.querySelector('[data-copypw]').onclick = async e => {
     const b = e.currentTarget;
     if (!(await copyText(form.p1.value))) { toast('Copying was blocked. Write the password down from the screen.'); return; }
-    toast('Password copied. Paste it into your password manager. The clipboard is cleared in 2 minutes.', 'good');
-    clearTimeout(pwClear); pwClear = setTimeout(() => navigator.clipboard?.writeText(' ').catch(() => {}), 120_000); // the browser may refuse if the tab isn't in front
+    toast('Password copied. Paste it into your password manager. This page empties the clipboard in 2 minutes if your browser lets it.', 'good');
+    clearClipboard(120);
     b.classList.add('copied'); b.innerHTML = `${icon('check')} <span>Copied</span>`;
     setTimeout(() => { if (b.isConnected) { b.classList.remove('copied'); b.innerHTML = `${icon('copy')} <span>Copy password</span>`; } }, 2500);
   };
@@ -159,7 +161,6 @@ export function welcome() {
 const STEPS = ['Words', 'Check', 'Password'];
 // "Copy the 24 words" is there for people who keep them in their own safe place; paper stays the advice. Other apps
 // can read the clipboard, so it is emptied after 60 seconds where the browser allows it.
-let wordsClear = 0;
 
 export function create() {
   let words = [], step = 0, picks = [], shown = false, prep = null, keysReady = false, done = false;
@@ -178,7 +179,7 @@ export function create() {
         <p class="sub paperline">${icon('doc')} Write them on paper, in this order. Don’t photograph them or keep them online.</p>
         <div class="wordsbox${shown ? '' : ' veiled'}">${plates(i => (shown ? `<span>${esc(words[i])}</span>` : mask))}
           ${shown ? '' : `<button class="btn main reveal" type="button" id="show">${icon('eye')} Show words</button>`}</div>
-        ${shown ? `<div class="copywords"><button class="btn sm" type="button" id="copyw">${icon('copy')} Copy the 24 words</button><p class="sub fine">Paste them only into your own safe place, never into a chat, an email or a website. The clipboard is cleared after 60 seconds.</p></div>` : ''}
+        ${shown ? `<div class="copywords"><button class="btn sm" type="button" id="copyw">${icon('copy')} Copy the 24 words</button><p class="sub fine">Paste them only into your own safe place, never into a chat, an email or a website. This page empties the clipboard after 60 seconds if your browser lets it, so clear it yourself too.</p></div>` : ''}
         <p class="sub fine warnline">Anyone with these words owns the wallet. Nobody can give them back if they’re lost. Use them for Nostra only, never in another coin’s wallet.</p>
         <label class="check" style="margin-top:18px"><input type="checkbox" id="wrote" aria-label="I’ve written all 24 words on paper, in order."> I’ve written all 24 words on paper, in order.</label>
         <div class="row gap"><button class="btn main" id="next" disabled>Next</button><a class="btn" href="#/welcome">Cancel</a></div></div>`;
@@ -186,8 +187,8 @@ export function create() {
       $('#hide')?.addEventListener('click', () => { shown = false; view(); $('#show')?.focus(); });
       $('#copyw')?.addEventListener('click', async () => {
         if (!(await copyText(words.join(' ')))) return toast('This browser blocked copying. Write the words on paper instead.', 'bad');
-        toast('Copied. The clipboard is cleared in 60 seconds.', 'good');
-        clearTimeout(wordsClear); wordsClear = setTimeout(() => navigator.clipboard?.writeText(' ').catch(() => {}), 60_000);
+        toast('Copied. Paste them, then clear the clipboard.', 'good');
+        clearClipboard(60);
       });
       $('#wrote').onchange = e => { $('#next').disabled = !e.target.checked; };
       $('#next').onclick = () => {
@@ -245,7 +246,14 @@ export function restore() {
         <details style="margin-top:14px"><summary class="more">Changed your keys before?</summary><label style="margin-top:12px">Key changes made with this wallet<input type="number" name="generation" min="0" max="999" value="0"></label><p class="sub" style="margin-top:6px">Leave this at 0 unless you changed this wallet’s keys, for example with the terminal wallet.</p></details>
         <div style="margin-top:22px">${passwordFields(`A password for this ${host.kind === 'desktop' ? 'computer' : 'browser'}`)}</div>
         <p class="say" role="status"></p><div class="row gap"><button class="btn main">Restore my wallet</button><a class="btn" href="#/welcome">Cancel</a></div></form>` }),
-    run() {
+    run(onEnd) {
+      // Left while the keys are being made (Cancel, Back, another screen): the new keys take the open wallet's place in memory, so
+      // everything there is wiped at once, and the person is told. After the next screen is drawn, not in the middle of it.
+      let making = false, left = false; // `left`: this page is gone, so nothing starts any more
+      onEnd?.(() => {
+        left = true; if (!making) return; making = false; const had = isUnlocked();
+        setTimeout(() => { lock(); if (had) toast('Restoring was cancelled, and nothing was added. Your wallet is locked: unlock it to go on.'); });
+      });
       const f = $('#f'), read = wirePassword(f);
       wordTools().then(() => f.phrase.oninput?.()).catch(() => {});
       f.phrase.oninput = () => {
@@ -259,19 +267,23 @@ export function restore() {
       };
       onSubmit(f, 'Making both keys…', async () => {
         const { checkPhrase } = await wordTools();
+        if (left) return;
         const problem = checkPhrase(f.phrase.value); if (problem) throw new Error(problem);
-        const generation = Number(f.generation.value) || 0;
-        const result = await ask('restore', { phrase: f.phrase.value, password: read(), generation, network: homeNetwork() });
+        const generation = Number(f.generation.value || 0);
+        if (!Number.isInteger(generation) || generation < 0 || generation > 999) { f.generation.closest('details').open = true; throw new Error('Key changes is a whole number from 0 to 999. Leave it at 0 if you never changed keys.'); }
+        const password = read(); making = true;
+        const result = await ask('restore', { phrase: f.phrase.value, password, generation, network: homeNetwork() }).catch(e => { making = false; throw e; });
         // The key generation must be the one the chain has, or the keys made here can't sign for this address.
         // If the node can't be asked, the number typed is used as it is.
         const onChain = await node.account(result.address).then(a => Number(a?.generation ?? 0), () => null);
+        if (left) return; // Cancel was pressed meanwhile (see the top of run)
         if (onChain !== null && onChain !== generation) {
-          lock(); // the keys just made are wiped
+          making = false; hush(); // the keys just made are wiped
           f.generation.value = String(onChain); f.generation.closest('details').open = true;
           throw new Error(`The chain says this wallet has made ${onChain} key change${onChain === 1 ? '' : 's'}, not ${generation}. That number is filled in now. Press Restore again.`);
         }
+        making = false; await opened(result);
         f.phrase.value = '';
-        await opened(result);
         // A restored wallet shows every account that was ever used: "Find used accounts" runs on its own, quietly.
         accountActs.find?.().then(found => { if (found.length) toast(`Found ${found.join(', ')} too. ${found.length > 1 ? 'They’re' : 'It’s'} on your account list.`, 'good'); }, () => {});
       });
@@ -286,20 +298,28 @@ export function importOld() {
       body: `<form id="f">
         <label>Wallet file<input type="file" name="file" accept=".json,application/json" required style="margin-top:10px"></label>
         <label>Its password<input type="password" name="old" autocomplete="current-password" required></label>
+        <div id="freshpw" hidden><label>A new password for it<input type="password" name="fresh" autocomplete="new-password"></label><label>The same password again<input type="password" name="fresh2" autocomplete="new-password"></label></div>
         <p class="sub" style="margin-top:12px">It stays locked with scrypt and AES-256, with the same password.</p>
+        <p class="sub fine" style="margin-top:6px">A file without 24 words works only on the network you open it on. You are on the ${esc(ownNetwork().label.toLowerCase())}.</p>
         <p class="say" role="status"></p><div class="row gap"><button class="btn main">Open it</button><a class="btn" href="#/welcome">Cancel</a></div></form>` }),
     run() {
       onSubmit($('#f'), 'Opening…', async () => {
         const f = $('#f'); let backup;
         if (f.file.files[0]?.size > 200_000) throw new Error('This file is too big to be a Nostra wallet file.');
-        try { backup = JSON.parse(await f.file.files[0].text()); backup = backup.backup ?? backup; } catch { throw new Error('This isn’t a Nostra wallet file.'); }
+        try { backup = JSON.parse(await f.file.files[0].text()); backup = backup?.backup ?? backup; } catch { throw new Error('This isn’t a Nostra wallet file.'); }
+        if (backup?.type === 'nostra-watch') throw new Error(`This file holds only a watched address, no keys. Use “Watch it” on the first page and paste ${backup.address}.`);
+        if (backup?.kind === 'nostra-contacts') throw new Error('This is a contacts file. Open your wallet first, then import it under Send, Address book.');
+        if (!backup || typeof backup !== 'object' || Array.isArray(backup) || !(backup.type || backup.kdf || backup.data)) throw new Error('This isn’t a Nostra wallet file.');
         // A file saved by this wallet ("Save a copy") is already locked the current way: open it with its password,
         // as unlocking does, and keep it exactly as it is. Only a file with lighter lock settings is locked again.
         if (backup?.type === 'nostra-wallet') {
           const { vault: again, ...opened1 } = await ask('open', { vault: backup, password: f.old.value, reseal: true });
           return opened({ ...opened1, vault: again ?? backup });
         }
-        await opened(await ask('importOld', { backup, password: f.old.value, network: homeNetwork() }));
+        const again = $('#freshpw');
+        if (!again.hidden && f.fresh.value !== f.fresh2.value) throw new Error('The two new passwords are different.');
+        try { await opened(await ask('importOld', { backup, password: f.old.value, network: homeNetwork(), ...(!again.hidden && f.fresh.value && { newPassword: f.fresh.value }) })); }
+        catch (e) { if (/Choose a new one below/.test(e.message)) { again.hidden = false; f.fresh.focus(); } throw e; }
       });
     },
   };
@@ -315,7 +335,7 @@ export function watch() {
         <p class="sub fine" style="margin-top:18px">To spend later, restore the wallet from its 24 words. That replaces the watched address.</p>` }),
     run() {
       onSubmit($('#f'), 'Saving…', async () => {
-        const a = $('#f').a.value.trim(), problem = addressProblem(a); if (problem) throw new Error(problem);
+        const raw = $('#f').a.value.trim(), a = readLink(raw)?.address ?? raw, problem = addressProblem(a); if (problem) throw new Error(problem);
         const vault = { type: 'nostra-watch', version: 1, address: a, network: ownNetwork().name, made: Date.now() }; // the network's name is for older versions: this one doesn't use it
         await host.addWallet(vault);
         // the open wallet logs out first, quietly: only the watched address is open after this
@@ -356,6 +376,7 @@ function chipList(btn) {
       // a watched address has no password: it opens at once
       if (w?.kind === 'watch') { location.replace(after && after !== '#/unlock' ? after : '#/overview'); return; }
       const old = $('#chip'); old.outerHTML = chip(); bindChip();
+      $('#f [name=username]')?.replaceWith(document.createRange().createContextualFragment(who())); // the password manager's name for it follows
       const f = $('#f'); f.p.value = ''; f.querySelector('.say').textContent = ''; f.p.focus();
     } catch (err) { toast(err.message, 'bad'); }
   } });
@@ -376,8 +397,13 @@ export function unlock() {
       const t = setInterval(() => { const n = $('#netmeta'); if (n) { n.lastChild.textContent = netLine(); n.classList.toggle('off', !state.online); } }, 1500);
       onEnd?.(() => clearInterval(t));
       onSubmit($('#f'), 'Unlocking…', async () => {
-        try { state.info = await ask('open', { vault: state.vault, password: $('#f').p.value, account: state.active, seen: state.seen }); }
+        const vault = await freshVault(); // another tab may have changed its password
+        let info;
+        try { info = await ask('open', { vault, password: $('#f').p.value, account: state.active, seen: state.seen }); }
         catch (e) { $('#f')?.p.select(); throw e; } // a wrong password is selected, ready to type over
+        // Another wallet was picked in the list while this one opened: its keys never stand under the other one's name.
+        if (state.vault?.address !== vault.address) { lock(); throw new Error('Another wallet was picked meanwhile. Type its password.'); }
+        state.info = info;
         state.active = state.info.account ?? 0;
         setUnlocked();
         go(state.after && state.after !== '#/unlock' ? state.after : '#/overview');

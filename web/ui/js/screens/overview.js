@@ -5,7 +5,7 @@ import { spendable } from '../../../core/history.js';
 import { $, copyText, esc, icon, nf, secs, speed, toast } from '../dom.js';
 import { accountName, cachedAccount, faucetHere, here, host, isWatch, loadAccount, me, netName, netTag, node, onTest, state, testTag, NM, tryAgain } from '../state.js';
 import { arm, disarm } from '../minerule.js';
-import { creditsOf, feedList, rememberFaucet } from './wallet.js';
+import { creditsOf, feedList, loadPaid, rememberFaucet } from './wallet.js';
 
 // "1,284.50316" → big whole part, small decimals
 // Balances on this screen always show four decimals, zeros included, so the banknote, "ready to
@@ -208,7 +208,7 @@ export function overview() {
 
   // The numbers and the activity list for one answer from the node.
   const fill = a => {
-    if (!a || !$('#bal')) return;
+    if (!a || (a.address && a.address !== me()) || !$('#bal')) return; // a late answer about the account open before
     const total = BigInt(a.balance), free = spendable(a) > 0n ? spendable(a) : 0n, wait = total > free ? total - free : 0n;
     countUp($('#bal'), total);
     $('#free').innerHTML = money(free);
@@ -229,8 +229,8 @@ export function overview() {
             <div class="end" aria-hidden="true"></div>
             <canvas class="engrave" aria-hidden="true"></canvas>
             <div class="foil" aria-hidden="true"></div>
-            <div class="face"><div class="l">Balance <span>${esc(isWatch() ? 'Watch only' : accountName())}</span></div><div class="big" id="bal"><span class="balwait">Waiting for the node…</span></div><div class="unit">${netTag()}</div></div>
-            <div class="serial" title="This wallet’s address">${esc(groups4(a0))}</div>
+            <div class="face"><div class="l">Balance <span>${esc(isWatch() ? 'Watch only' : accountName())}</span></div><div class="big notranslate" translate="no" id="bal"><span class="balwait">Waiting for the node…</span></div><div class="unit">${netTag()}</div></div>
+            <div class="serial notranslate" translate="no" title="This wallet’s address">${esc(groups4(a0))}</div>
             <p class="motto" lang="la" title="Signed twice">Bis signatum.<svg viewBox="0 0 160 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 4.6C24 2 58 6 100 3.3c25-1.6 45-1.2 60 0-15-.2-35-.3-60 1.3C58 7.3 24 3.4 0 4.6Z"/></svg></p>
             <div class="vault"><img src="ui/art/cista-2.webp" width="1120" height="896" decoding="async" alt="Engraving of a strongbox built like a small temple, with a round vault door and wheel. Beside it, tall stacks of coins step up like stairs, and large Nostra coins marked with the N lean in front"></div>
             <div class="shine" aria-hidden="true"></div>
@@ -242,7 +242,7 @@ export function overview() {
         <aside class="stele" aria-label="At a glance">
           <figure class="stele-head"><img src="ui/art/sera.webp" loading="lazy" decoding="async" width="900" height="690" alt="Stone relief of two padlocks on one plinth: every payment carries two locks"><figcaption><b>Every payment is signed twice.</b> ML-DSA-65 and SLH-DSA-SHA2-128s: two kinds of post-quantum maths, so breaking one isn’t enough.</figcaption></figure>
           <ul class="k-tiles st-tiles">
-            <li class="k-tile"><span class="k-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v11H4zM4 7l2-3h12l2 3M15 12.5h2"/></svg></span><b id="free">—</b><span>${isWatch() ? 'at this address' : 'ready to spend'}</span><div class="meter" aria-hidden="true"><i id="meter"></i></div><small id="wait"></small></li>
+            <li class="k-tile"><span class="k-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v11H4zM4 7l2-3h12l2 3M15 12.5h2"/></svg></span><b id="free" class="notranslate" translate="no">—</b><span>${isWatch() ? 'at this address' : 'ready to spend'}</span><div class="meter" aria-hidden="true"><i id="meter"></i></div><small id="wait"></small></li>
             <li class="k-tile"><span class="k-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg></span><b id="height">—</b><span>latest block</span><small id="netline"></small></li>
           </ul>
         </aside>
@@ -252,6 +252,7 @@ export function overview() {
     async live() {
       drawNet();
       // Coming back to Overview: the last answer shows at once, the fresh one follows (no "Waiting" each visit).
+      await loadPaid();
       const was = cachedAccount();
       if (was && $('#bal') && !$('#bal').dataset.v) fill(was);
       fill(await loadAccount());
@@ -284,7 +285,7 @@ export function overview() {
         try {
           const { amount: got, id: gift } = await node.faucet(me());
           rememberFaucet(gift); localStorage.setItem(key, String(Date.now())); say.innerHTML = '';
-          toast(`${coins(got)} N are on their way.`, 'good');
+          toast(/^\d{1,20}$/.test(got) ? `${coins(got)} N are on their way.` : 'Testnet N are on their way.', 'good');
         } catch (e) {
           const text = e?.message || 'The faucet didn’t answer properly.';
           // Only the faucet's own daily rule for this address starts the countdown ("This address already had…", or

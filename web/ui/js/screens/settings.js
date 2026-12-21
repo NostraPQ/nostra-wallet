@@ -3,7 +3,7 @@
 // a short line on the left, its control or value on the right.
 import { $, copyBtn, download, esc, icon, nf, onSubmit, toast } from '../dom.js';
 import { autoLockMinutes, isUnlocked, lock, setAutoLock } from '../keys.js';
-import { accountActs, amount, go, here as netHere, host, isWatch, me, needs, netSwitch, node, onNetSwitch, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
+import { freshVault, accountActs, amount, go, here as netHere, host, isWatch, me, needs, netSwitch, node, onNetSwitch, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
 import { sigil } from '../sigil.js';
 import { NAME_MAX, defaultName } from '../../../core/accounts.js';
 import { useAdapter } from '../host.js';
@@ -26,11 +26,11 @@ const MINUTES = [1, 5, 10, 15, 30, 60];
 const mins = m => `${m} minute${m > 1 ? 's' : ''}`;
 
 // One row: the name (a <label> when it names a field), an optional line under it, and the control or value.
-// Node links: the networks whose nodes encrypt them (the mainnet's node code, which the rehearsal runs). The testnet's
-// nodes don't.
-const PROTECTED_LINKS = ['mainnet', 'rehearsal'];
+// Node links: the networks whose nodes encrypt them. A practice network's own node may not.
+const PROTECTED_LINKS = ['mainnet', 'rehearsal', 'testnet'];
 const LINKS = 'Encrypted (ChaCha20-Poly1305), with keys agreed by X25519 and ML-KEM-768 (post-quantum) together; each node proves its key with ML-DSA-65.';
 // Drawn for the network in use; redrawn by the screen once the node has said which network that is.
+const featRows = () => FEATURES.filter(([k]) => k !== 'faucet' || netHere().faucet).map(([k, name]) => `<div class="set-r set-d"><div class="set-t"><b>${name}</b></div><div class="set-c">${node.features[k] ? '<span class="tag ok">Yes</span>' : needs()}</div></div>`).join('');
 const linksRow = () => {
   const net = netHere(), on = PROTECTED_LINKS.includes(net.id), opts = { id: `links-${net.id}` };
   return on
@@ -139,7 +139,7 @@ export function settings(to) {
   const device = `<div class="k-panel sheet set-p">
       ${row('Runs as', desktop ? 'The keys stay on this computer.' : 'The keys stay in this browser.', `<span class="set-v">${desktop ? 'Desktop app' : 'Website wallet'}</span>`)}
       ${row('Theme', 'System follows this device’s own setting.', `<div class="seg" id="themes" role="group" aria-label="Theme">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, t]) => `<button type="button" data-t="${k}" aria-pressed="${themeChoice() === k}">${t}</button>`).join('')}</div>`)}
-      ${watch ? '' : row('Auto-lock', 'Locks the wallet after this long without a click or a key press.', `<select id="autolock">${MINUTES.map(m => `<option value="${m}"${m === autoLockMinutes() ? ' selected' : ''}>${mins(m)}</option>`).join('')}</select>`, { field: 'autolock' })}
+      ${watch ? '' : row('Auto-lock', 'Locks the wallet after this long without a click or a key press. It also locks after a minute out of view, and when the computer sleeps.', `<select id="autolock">${MINUTES.map(m => `<option value="${m}"${m === autoLockMinutes() ? ' selected' : ''}>${mins(m)}</option>`).join('')}</select>`, { field: 'autolock' })}
       ${desktop ? '' : row('Payment links', 'Let this browser open <span class="mono">web+nostra:</span> payment links in this wallet. The browser asks you to confirm.', '<button class="btn" id="proto" type="button">Open payment links here</button>')}
       ${row('Keyboard', 'Press <kbd>1</kbd> to <kbd>5</kbd> to open screens and <kbd>L</kbd> to lock.', '<button class="btn" id="keys" type="button">Show all keys</button>', { cls: 'set-kbd' })}
     </div>`;
@@ -157,7 +157,7 @@ export function settings(to) {
       </div>
       <div class="k-panel sheet set-p">
         <div class="set-cap"><h3>What this node can do</h3><p>Parts that wait for the chain are marked.</p></div>
-        ${FEATURES.filter(([k]) => k !== 'faucet' || netHere().faucet).map(([k, name]) => `<div class="set-r set-d"><div class="set-t"><b>${name}</b></div><div class="set-c">${node.features[k] ? '<span class="tag ok">Yes</span>' : needs()}</div></div>`).join('')}
+        <div id="feats">${featRows()}</div>
       </div>`;
 
   // About: the cryptography in short, and the version on the desktop.
@@ -169,7 +169,7 @@ export function settings(to) {
     </div>`;
 
   return {
-    html: `${page({ title: 'Settings', art: 'gears', alt: 'Engraved gears around the Nostra N', la: 'Ordo', sub: desktop ? 'This copy runs as the desktop app. The node can be any Nostra node, on this computer or online.' : 'This copy runs as the website wallet. It uses the node behind this website.', acts: locked ? '<a class="btn main" href="#/unlock">Back to unlock</a>' : '' })}
+    html: `${page({ title: 'Settings', art: 'gears', alt: 'Engraved gears around the Nostra N', la: 'Ordo', sub: desktop ? 'This copy runs as the desktop app. The node can be any Nostra node, on this computer or online.' : 'This copy runs as the website wallet. It asks Nostra’s public node for the network you pick.', acts: locked ? '<a class="btn main" href="#/unlock">Back to unlock</a>' : '' })}
       <div class="set">
         ${host.multi ? group('wallets', 'Arcae', 'Wallets', 'Each has its own 24 words and its own password. One is open at a time: opening another locks the one in use.', `<div class="acc-box" id="wal-box">${walletsBody()}</div>`) : ''}
         ${open && !watch ? group('accounts', 'Rationes', 'Accounts', `${host.multi && state.wallets.list.length > 1 ? `In ${esc(state.wallets.list.find(w => w.id === state.wallets.current)?.name ?? 'this wallet')}. ` : ''}Each has its own address. All of them come from the same 24 words.`, `<div class="acc-box" id="acc-box">${accountsBody()}</div>`) : ''}
@@ -226,6 +226,7 @@ export function settings(to) {
         try {
           const [st, nw] = await Promise.all([node.status(), node.network()]);
           if (!here()) return;
+          if ($('#feats')) $('#feats').innerHTML = featRows(); // what the node can do is known once it has answered
           tag.innerHTML = '<span class="tag ok"><i class="d"></i>Online</span>';
           const d = (k, v) => `<div class="set-r set-d"><div class="set-t"><b>${k}</b></div><div class="set-c"><span class="set-v">${v}</span></div></div>`;
           box.innerHTML = d('Network', `${esc(nw.name)} <span class="sub">(${esc(st.network)})</span>`) + d('Height', nf(st.height)) + d('Peers', nf(st.peers)) + d('Mining', esc(nw.mining)) + d('Signatures', esc(nw.signatures)) + d('Node version', esc(nw.version));
@@ -234,7 +235,7 @@ export function settings(to) {
       show(); showConn = show;
       $('#unwatch')?.addEventListener('click', () => accountActs.removeWallet(state.wallets.current)); // asks first, and names the address
       $('#proto')?.addEventListener('click', () => {
-        try { navigator.registerProtocolHandler('web+nostra', `${location.origin}/#/pay/%s`); toast('Your browser will ask to confirm.', 'good'); } catch (e) { toast(`This browser won’t do that: ${e.message}`, 'bad'); }
+        try { navigator.registerProtocolHandler('web+nostra', `${location.origin}/#/pay/%s`); toast('Your browser will ask to confirm.', 'good'); } catch { toast('This browser can’t open payment links in a website.', 'bad'); }
       });
       $('#themes').onclick = e => {
         const b = e.target.closest('[data-t]'); if (!b) return;
@@ -243,9 +244,10 @@ export function settings(to) {
       // The same auto-lock as Security > Password: saved at once.
       $('#autolock')?.addEventListener('change', async e => {
         const m = Number(e.target.value); setAutoLock(m);
-        state.settings = await host.saveSettings({ ...state.settings, autoLock: m }); toast(`Locks after ${mins(m)}.`, 'good');
+        try { state.settings = await host.saveSettings({ ...state.settings, autoLock: m }); toast(`Locks after ${mins(m)}.`, 'good'); }
+        catch { toast(`Locks after ${mins(m)} for this visit. This ${here} didn’t keep the choice.`, 'bad'); }
       });
-      $('#exp')?.addEventListener('click', () => { download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); });
+      $('#exp')?.addEventListener('click', async () => { await freshVault(); download(`nostra-wallet-${state.vault.address.slice(-6)}.json`, JSON.stringify(state.vault, null, 2)); toast('Wallet file saved.', 'good'); });
       $('#locknow')?.addEventListener('click', () => lock());
       // The shortcut list is the one the ? key opens.
       // Picking a network: the web wallet reloads on that network's node; the desktop app opens on it next time.
@@ -262,6 +264,7 @@ export function settings(to) {
         await show(); dispatchEvent(new Event('nodechange'));
       });
     },
+    conn: () => showConn?.(), // the connection was lost or came back (app.js)
     // Each new block, and when the node comes back: the Connection box shows what the node says now.
     async live() {
       const links = document.querySelector('[id^="links-"]');
