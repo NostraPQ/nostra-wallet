@@ -1,5 +1,5 @@
 // History as a CSV file, for spreadsheets and tax tools. Amounts are in coins with 8 decimals.
-import { coins } from './money.js';
+import { coins, cutText, plainText } from './money.js';
 
 const cell = v => {
   let s = String(v ?? '');
@@ -16,10 +16,10 @@ export function paymentsCsv(payments, me, labels = {}, mined = [], credits = [])
   const body = [];
   for (const p of payments) {
     const out = p.from === me;
-    body.push([p.time ?? Infinity, [p.time ? new Date(p.time * 1000).toISOString() : '', out ? 'sent' : 'received', p.from, p.to, plain(p.amount), out ? plain(p.fee) : '0', p.height ? 'in a block' : 'waiting', p.height || '', `0x${p.id}`, labels[p.id] ?? '']]);
+    body.push([p.time ?? Infinity, [p.time ? new Date(p.time * 1000).toISOString() : '', p.kind === 'keyChange' ? 'key change' : out ? 'sent' : 'received', p.from, p.to, plain(p.amount), out ? plain(p.fee) : '0', p.height ? 'in a block' : 'waiting', p.height || '', `0x${p.id}`, labels[p.id] ?? '']]);
   }
   for (const b of mined) {
-    body.push([b.time ?? 0, [b.time ? new Date(b.time * 1000).toISOString() : '', 'mined', 'block reward', me, plain(b.reward ?? 0), '0', 'in a block', b.height, `0x${b.id}`, '']]);
+    body.push([b.time ?? 0, [b.time ? new Date(b.time * 1000).toISOString() : '', 'mined', 'block reward', me, plain(b.reward ?? 0), '0', 'in a block', b.height, `0x${b.id}`, labels[b.id] ?? '']]);
   }
   for (const c of credits) {
     body.push([c.paidAtTime ?? 0, [c.paidAtTime ? new Date(c.paidAtTime * 1000).toISOString() : '', 'bridge', `bridge lock ${c.lock}`, me, plain(c.nUnits), '0', 'in a block', c.paidAtBlock, c.robinhoodTx ? `robinhood ${c.robinhoodTx}` : '', '']]);
@@ -43,4 +43,4 @@ export function filterPayments(payments, me, { kind = 'all', text = '', labels =
   });
 }
 
-export const cleanLabel = label => String(label ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 60);
+export const cleanLabel = label => cutText(plainText(label).replace(/[<>]/g, '').replace(/ {2,}/g, ' ').trim(), 60);

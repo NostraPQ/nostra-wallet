@@ -49,14 +49,14 @@ const MAINNET_EXPLORER = 'https://explorer.nostra.sh';
 const MAINNET_NODE = 'https://explorer.nostra.sh';
 // A real block of each open network, deep in its chain when this version was made: the highest height a node may claim is
 // counted from it, not from the network's start, so the room a lying node gets stays about a day (core/trust.js,
-// report CL-13, 20 Dec 2026). Each version moves these up. mainnet 8300 = c01dc915…61fc, testnet 19400 = 29c3880c…b69d.
-const MAINNET_ANCHOR = Object.freeze({ height: 8300, time: 1797748969 }), TESTNET_ANCHOR = Object.freeze({ height: 19400, time: 1797747563 });
+// a private report, 20 Dec 2026). Each version moves these up. mainnet 9500 = 026191a1…51d0, testnet 20600 = b3b313cb…483b.
+const MAINNET_ANCHOR = Object.freeze({ height: 9500, time: 1797822731 }), TESTNET_ANCHOR = Object.freeze({ height: 20600, time: 1797819983 });
 
 export const NETWORKS = Object.freeze({
   testnet: network('testnet', 'nostra-testnet-1', 'Nostra testnet', 'Testnet', 'test', '881fecc45740a67df2500d23f90f1b94585047bb95a993954d31859586539826',
-    { start: TESTNET_START, node: 'https://nostra.sh', explorer: TESTNET_EXPLORER, web: TESTNET_API, faucet: true, season: true, anchor: TESTNET_ANCHOR }),
+    { start: TESTNET_START, node: 'https://nostra.sh', explorer: TESTNET_EXPLORER, web: TESTNET_API, faucet: true, season: true, anchor: TESTNET_ANCHOR, cli: '--network testnet' }),
   // Mainnet: real N, no faucet, no season, and a payment is final at 100 confirmations.
-  mainnet: network('mainnet', 'nostra-mainnet-1', 'Nostra', 'Mainnet', 'main', 'cb1732f5204bf3b933d01f6a96f822279ccd11bceceb9ca20cd7baae2af72967', { start: MAINNET_START, port: 4200, api: 4210, node: MAINNET_NODE, explorer: MAINNET_EXPLORER, web: MAINNET_API, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB, anchor: MAINNET_ANCHOR }),
+  mainnet: network('mainnet', 'nostra-mainnet-1', 'Nostra', 'Mainnet', 'main', 'cb1732f5204bf3b933d01f6a96f822279ccd11bceceb9ca20cd7baae2af72967', { start: MAINNET_START, port: 4200, api: 4210, node: MAINNET_NODE, explorer: MAINNET_EXPLORER, web: MAINNET_API, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB, anchor: MAINNET_ANCHOR, cli: '--network mainnet' }),
   // A network with mainnet's rules and coins without value, for trying those rules out. Nothing on it is mainnet.
   // The wallet behaves on it as on mainnet (no faucet, no season, final at 100) and says that its coins are test coins.
   rehearsal: network('rehearsal', 'nostra-rehearsal-1', 'Nostra mainnet rehearsal', 'Rehearsal', 'test', 'af15e895acec8e28cd2e50bbeb7d5a036d668eba87723c2b601eb82780aea7cf', { start: REHEARSAL_START, port: 4250, api: 4260, final: MAIN_FINAL, feePerKB: MAINNET_FEE_PER_KB, cli: '--network rehearsal' }),

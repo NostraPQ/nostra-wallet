@@ -49,9 +49,11 @@ export function readVault(vault) {
   if (!/^0x[0-9a-f]{64}$/.test(vault.address)) throw new Error('This wallet file has a damaged address.');
   if ('network' in vault && (typeof vault.network !== 'string' || !NETWORK_NAME.test(vault.network))) throw new Error('This wallet file has a damaged network name.');
   const { N, r, p } = vault.kdf;
-  if (![N, r, p].every(Number.isInteger) || N < 2 ** 14 || N > 2 ** 20 || (N & (N - 1)) || r < 1 || r > 16 || p < 1 || p > 4) {
+  if (![N, r, p].every(Number.isInteger) || N < 2 ** 14 || N > 2 ** 20 || (N & (N - 1)) || r < 1 || r > 16 || p < 1 || p > 4 || 128 * r * (N + p + 1) > 2 ** 29) {
     throw new Error('This wallet file asks for settings this app won’t use.');
   }
+  const hex = (v, bytes) => typeof v === 'string' && /^(?:[0-9a-f]{2})+$/.test(v) && (!bytes || v.length === bytes * 2);
+  if (!hex(vault.kdf.salt, 16) || !hex(vault.cipher.iv, 12) || !hex(vault.data)) throw new Error('This wallet file is damaged: part of it is missing or changed.');
   return vault;
 }
 

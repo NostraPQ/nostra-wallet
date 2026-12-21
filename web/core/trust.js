@@ -5,8 +5,9 @@
 //   heightProblem  a height the clock can't explain is refused: the payment's last block comes from it
 //   ownNode        a node on this computer is the person's own; a node on another computer must prove the counter
 //   proveCounter   the proof: this account's payment with the counter before, its own signed bytes checked on this device
-//   checkEarlier   every payment this wallet signed is kept until it is in a block; one the node doesn't have may still go in,
-//                  so a new payment with another counter waits for the person's answer. Same counter: only one can go in.
+//   checkEarlier   every payment this wallet signed is kept until it surely can't go in any more; one the node doesn't have may
+//                  still go in, so a new payment with another counter waits for the person's answer. Same counter: only one
+//                  can go in. "It's in a block" is only the node's word too: paying the same again asks first.
 // Everything here is plain logic with the node and the key worker passed in, so the tests run it with a lying node.
 
 // The highest block a chain can honestly be at by the clock: every block since its start at up to 1.5 times the planned
@@ -15,10 +16,17 @@
 export const FASTEST = 1.5;
 // Counted from the network's anchor when it has one (a real block known when this version was made: core/networks.js), so
 // the room above the real height doesn't grow with the chain's age: about a day plus half the time since the anchor,
-// where counting from the start gave half the chain's whole age (report CL-13, 20 Dec 2026).
+// where counting from the start gave half the chain's whole age (a private report, 20 Dec 2026).
 export const highestBelievable = (network, now = Date.now() / 1000) => {
   const from = network.anchor && network.anchor.time <= now ? network.anchor : { height: 0, time: network.start };
   return from.height + Math.ceil((Math.max(0, now - from.time) / network.blockSeconds) * FASTEST) + Math.ceil(86_400 / network.blockSeconds);
+};
+
+// The height the chain has surely passed by now, by this device's clock: the planned pace since the anchor, less a day. A
+// payment's last block comes from the node's height when it was signed, so a node that ran ahead then can't call it over early.
+export const sureHeight = (network, now = Date.now() / 1000) => {
+  const from = network.anchor && network.anchor.time <= now ? network.anchor : { height: 0, time: network.start };
+  return from.height + Math.floor(Math.max(0, now - from.time) / network.blockSeconds) - Math.ceil(86_400 / network.blockSeconds);
 };
 
 export function heightProblem(network, height, now = Date.now() / 1000) {
@@ -70,7 +78,7 @@ export async function proveCounter({ account, address, node, verify, ownKeys, an
     let s;
     try { s = await node.signed(before.id); } catch { throw new Error(CANT_ASK); } // a 404 too: the payment may just have left the queue
     const view = await Promise.resolve().then(() => verify(s?.payment, s?.keys)).catch(() => null);
-    const mine = view?.keysFrom === 'node' ? await Promise.resolve().then(() => ownKeys(view)).catch(() => false) : false;
+    const mine = view?.keysFrom === 'node' && view.lattice?.valid && view.hash?.valid ? await Promise.resolve().then(() => ownKeys(view)).catch(() => false) : false;
     if (proves(view, { address, counter: next - 1n, id: before.id, ownKeys: mine })) return;
     throw final(counterProblem(next));
   }
@@ -80,68 +88,106 @@ export async function proveCounter({ account, address, node, verify, ownKeys, an
 
 // --- Signed payments, kept ---------------------------------------------------------------------------------------------
 // What a kept payment holds: what it pays and its signed bytes. Nothing secret: the node has the same once it is sent.
-// A payment's signed bytes are up to 13 KB (26 KB as hex), and the desktop app takes files of up to 1 MB: 30 fit. Payments
-// leave the list once they are in a block (the newest of those stays as this account's anchor), and a node holds at most 10
-// waiting payments of one account, so 30 is plenty.
-export const MAX_KEPT = 30;
+// A payment's signed bytes are up to 13 KB (26 KB as hex), and the desktop app takes files of up to 1 MB: 30 fit. Past that
+// the oldest keep only what they paid (no "send again" for those), first the ones a node showed in a block.
+export const MAX_KEPT = 30, MAX_NOTED = 300;
+// How long a payment is kept when only a node on another computer can say what became of it: a payment is signed for about a
+// day of blocks, and three days leave room for a slow chain (the terminal wallet's rule since 1.2.4).
+export const KEPT_FOR = 3 * 86_400;
 const HEX64 = /^[0-9a-f]{64}$/, ADDRESS = /^0x[0-9a-f]{64}$/, UNITS = /^\d{1,20}$/;
 export const sentEntry = ({ network, from, id, nonce, expires, to, amount, fee, hex }) =>
   ({ network, from, id, nonce: String(nonce), expires: Number(expires) || 0, to, amount: String(amount), fee: String(fee), hex, at: Math.floor(Date.now() / 1000) });
-export const cleanSent = list => (Array.isArray(list) ? list.filter(p => p && HEX64.test(p.id ?? '') && typeof p.hex === 'string' && /^[0-9a-f]+$/.test(p.hex)
+export const cleanSent = list => (Array.isArray(list) ? list.filter(p => p && HEX64.test(p.id ?? '') && (p.hex === undefined || (typeof p.hex === 'string' && /^[0-9a-f]+$/.test(p.hex)))
   && typeof p.network === 'string' && ADDRESS.test(p.from ?? '') && ADDRESS.test(p.to ?? '') && UNITS.test(String(p.nonce)) && UNITS.test(String(p.amount))
   && UNITS.test(String(p.fee)) && Number.isSafeInteger(p.at ?? 0)) : []);
-// The list with this payment in it once (the newest copy), the oldest dropped past MAX_KEPT.
-export const keepSigned = (list, entry) => [...cleanSent(list).filter(p => p.id !== entry.id), entry].slice(-MAX_KEPT);
-// The list as it is now (read again just before writing), with these payments' fate written in: `done` ids leave, `anchors`
-// stay, marked as in a block. Anything added meanwhile (another tab) stays as it is.
-export const settle = (list, { done = [], anchors = [], unmark = [] }) => cleanSent(list).filter(p => !done.includes(p.id))
-  .map(p => (anchors.includes(p.id) ? { ...p, inBlock: true } : unmark.includes(p.id) ? (({ inBlock, ...rest }) => rest)(p) : p));
+const bare = ({ hex, ...rest }) => rest;
+// The list with this payment in it once (the newest copy). Past MAX_KEPT the oldest lose their bytes, never the new one.
+export function keepSigned(list, entry) {
+  const all = [...cleanSent(list).filter(p => p.id !== entry.id), entry].slice(-MAX_NOTED), full = all.filter(p => p.hex && p !== entry);
+  const strip = new Set([...full.filter(p => p.inBlock), ...full.filter(p => !p.inBlock)].slice(0, Math.max(0, full.length + 1 - MAX_KEPT)));
+  return all.map(p => (strip.has(p) ? bare(p) : p));
+}
+// The list as it is now (read again just before writing), with these payments' fate written in: `done` ids leave, `marks`
+// ([id, block]) are in a block by the node's word, `unmark` ids no longer are. Anything added meanwhile (another tab) stays.
+export function settle(list, { done = [], marks = [], unmark = [] }) {
+  const gone = new Set(done), at = new Map(marks), off = new Set(unmark);
+  return cleanSent(list).filter(p => !gone.has(p.id))
+    .map(p => (at.has(p.id) ? { ...p, inBlock: at.get(p.id) } : off.has(p.id) ? (({ inBlock, ...rest }) => rest)(p) : p));
+}
 // This account's anchor on a network: its newest kept payment that the node showed in a block.
 export const anchorOf = (list, network, address) => cleanSent(list).filter(p => p.inBlock && p.network === network && p.from === address)
   .reduce((a, p) => (!a || BigInt(p.nonce) > BigInt(a.nonce) ? p : a), null);
 
 // This account's kept payments on one network, sorted by what the node says:
-//   in a block   done; the newest one stays as the anchor (its counter proves the next one). One seen there for the first
-//                time is `landed`: shown as paid, since the node may have said otherwise when it was sent
+//   in a block   the newest one stays as the anchor (its counter proves the next one). One seen there for the first time is
+//                `landed`: shown, since the node may have said otherwise when it was sent
 //   waiting      the node has it: shown, on its way. One whose counter isn't below the node's next one doesn't add up (an
 //                honest node counts its waiting payments in the next counter), so it counts as one that may go in
-//   used         another payment of this account, signatures checked, is in a block with its counter: it can never go in
-//   lost         the node doesn't have it, or couldn't be asked, or its numbers don't add up: it may still go in. Unless
-//                another kept payment of this account with the same counter is in a block: both are this wallet's own
-//                signed bytes with one counter, so only one of the two can ever go in, whatever the node says.
-// A payment the node says is waiting or in a block must have a counter below the node's next one (an honest node counts
-// both); one that doesn't adds up as lost. Each lost payment says why: 'missing' (the node doesn't have it) or 'odd'.
+//   used         another payment of this account, signatures checked, has its counter and is in a block: only one of the two
+//                can ever go in
+//   lost         the node doesn't have it, or couldn't be asked, or its numbers don't add up: it may still go in
+// Each lost payment says why: 'missing' (the node doesn't have it), 'unasked' or 'odd'.
+//
+// On a node on this computer (`own`) the first and third are settled and leave the list. A node on another computer can say
+// "in a block" of a payment it keeps back, and give it to the network later: a second payment for the same thing would then
+// be paid as well (a private report, 20 Dec 2026). So with such a node every payment stays until its last block is past by
+// the node's height AND by the planned pace (`sure`) AND KEPT_FOR has passed on this device's clock. Until then `said` names the ones that are paid, on their
+// way or replaced by the node's word alone, and the Send dialog asks before the same address is paid the same amount again.
 // `node.payment(id)` gives a payment and throws with status 404 if the node has none; `node.signed(id)` its signed bytes.
-export async function checkEarlier({ kept, network, address, account, node, verify, ownKeys }) {
-  const next = BigInt(account.nextNonce);
-  const mine = cleanSent(kept).filter(p => p.network === network && p.from === address), done = [], inBlock = [], waiting = [], lost = [];
+const ASK_AGAIN = 20, AT_ONCE = 6;
+export async function checkEarlier({ kept, network, address, account, node, verify, ownKeys, own = false, height = 0, sure = Infinity, now = Date.now() / 1000 }) {
+  const next = BigInt(account.nextNonce), done = [], inBlock = [], waiting = [], lost = [], used = [], blocks = new Map();
+  const mine = cleanSent(kept).filter(p => p.network === network && p.from === address);
+  const over = p => !own && p.expires > 0 && Number(height) > p.expires && sure > p.expires && now - (p.at ?? 0) > KEPT_FOR;
+  // Those the node already showed in a block are asked about again, the newest few of them: a wallet that sends a lot stays quick.
+  const again = new Set(mine.filter(p => p.inBlock).slice(-ASK_AGAIN)), answers = new Map(), ask = mine.filter(p => !p.inBlock || (again.has(p) && !over(p)));
   const look = id => Promise.resolve().then(() => node.payment(id)).then(v => v, e => (e?.status === 404 ? null : undefined));
+  for (let i = 0; i < ask.length; i += AT_ONCE) await Promise.all(ask.slice(i, i + AT_ONCE).map(async p => answers.set(p, await look(p.id))));
   // Another payment of this account with p's counter, in a block, whose own signed bytes check out.
   const usedBy = async p => {
     const q = (account.payments ?? []).find(x => x?.height && x.from === address && String(x.nonce) === p.nonce && x.id !== p.id && HEX64.test(x.id ?? ''));
     if (!q) return false;
     const s = await node.signed(q.id);
     const view = await verify(s?.payment, s?.keys);
-    const own = view?.keysFrom === 'node' ? await ownKeys(view) : false;
-    return proves(view, { address, counter: p.nonce, id: q.id, ownKeys: own });
+    const known = view?.keysFrom === 'node' && view.lattice?.valid && view.hash?.valid ? await ownKeys(view) : false;
+    return proves(view, { address, counter: p.nonce, id: q.id, ownKeys: known });
   };
   const below = p => BigInt(p.nonce) < next;
   for (const p of mine) {
-    const seen = await look(p.id);
-    if (seen && seen.id === p.id && seen.height) { (below(p) ? inBlock : lost).push(below(p) ? p : { ...p, why: 'odd' }); continue; }
-    if (seen && seen.id === p.id) { (below(p) ? waiting : lost).push(below(p) ? p : { ...p, why: 'odd' }); continue; }
-    if (seen === null && await usedBy(p).catch(() => false)) { done.push(p.id); continue; }
-    lost.push({ ...p, why: 'missing' });
+    const seen = answers.get(p);
+    if (over(p)) { // it can't go in any more; one that did go in may still prove the next counter
+      if (p.inBlock || (seen?.id === p.id && seen.height && below(p))) inBlock.push(p); else done.push(p.id);
+      continue;
+    }
+    if (p.inBlock && seen === undefined && !own) { inBlock.push(p); continue; } // not asked again, or no answer: what the node said before
+    const same = seen && seen.id === p.id;
+    if (same && !below(p)) { lost.push({ ...p, why: 'odd' }); continue; }
+    if (same && seen.height) { if (Number.isSafeInteger(seen.height)) blocks.set(p.id, seen.height); inBlock.push(p); continue; }
+    if (same) { waiting.push(p); continue; }
+    if (seen === null && await usedBy(p).catch(() => false)) { used.push(p); continue; }
+    lost.push({ ...p, why: seen === undefined ? 'unasked' : 'missing' });
   }
-  // A lost payment whose counter one of this wallet's own kept payments took in a block can never go in.
+  // A lost payment with the counter of another of this wallet's own payments that is in a block: only one of the two can go in.
   const twin = p => inBlock.some(q => q.nonce === p.nonce && q.id !== p.id);
-  for (const p of lost.filter(twin)) done.push(p.id);
+  used.push(...lost.filter(twin));
   lost.splice(0, lost.length, ...lost.filter(p => !twin(p)));
   const newest = inBlock.reduce((a, p) => (!a || BigInt(p.nonce) > BigInt(a.nonce) ? p : a), null);
-  for (const p of inBlock) if (p !== newest) done.push(p.id);
+  if (own) done.push(...used.map(p => p.id));
+  for (const p of inBlock) if (p !== newest && (own || over(p))) done.push(p.id); // the newest stays: it proves the next counter
+  const block = p => blocks.get(p.id) ?? (Number.isSafeInteger(p.inBlock) ? p.inBlock : 0), marks = inBlock.filter(p => !done.includes(p.id)).map(p => [p.id, block(p) || true]);
   return {
-    done, anchor: newest, anchors: newest ? [newest.id] : [], unmark: lost.filter(p => p.inBlock).map(p => p.id), waiting, lost, landed: inBlock.filter(p => !p.inBlock),
+    done, anchor: newest, marks: marks.filter(([id, at]) => mine.find(p => p.id === id).inBlock !== at),
+    unmark: [...lost, ...waiting, ...used].filter(p => p.inBlock).map(p => p.id),
+    waiting, lost, landed: inBlock.filter(p => !p.inBlock && !over(p)),
+    said: own ? [] : [...inBlock.filter(p => !over(p)).map(p => ({ ...p, word: 'block', block: block(p) })), ...waiting.map(p => ({ ...p, word: 'waiting' })), ...used.map(p => ({ ...p, word: 'used' }))]
+      .sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
     risky: lost.filter(p => BigInt(p.nonce) !== next), // a new payment wouldn't exclude these: both could be paid
     replaced: lost.filter(p => BigInt(p.nonce) === next), // the same counter: only one of the two can go in
   };
+}
+
+// What this wallet already sent to `to` and only the node's word settles: `same` amounts (paying again asks first) and others.
+export function paidBefore(said, to, amount) {
+  const before = said.filter(p => p.to === to), is = p => BigInt(p.amount) === BigInt(amount);
+  return { same: before.filter(is), other: before.filter(p => !is(p)) };
 }

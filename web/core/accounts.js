@@ -16,9 +16,10 @@ export const NAME_MAX = 32;
 // Whole characters, so an emoji is never cut in half at the end of a long name.
 const chars = s => (typeof Intl !== 'undefined' && Intl.Segmenter ? [...new Intl.Segmenter().segment(s)].map(x => x.segment) : Array.from(s));
 // Drops control and direction-flipping characters (they could make one name look like another), and squeezes spaces.
-export const cleanName = (name, index) => chars(String(name ?? '').replace(/[\u0000-\u001f\u007f-\u009f<>\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim()).slice(0, NAME_MAX).join('').trim() || defaultName(index);
+export const cleanName = (name, index) => chars(String(name ?? '').replace(/[\u0000-\u001f\u007f-\u009f<>\u00ad\u061c\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff]/g, '').replace(/\s+/g, ' ').trim()).slice(0, NAME_MAX).join('').trim() || defaultName(index);
 // Another account already has this name (letter case aside). Returns that account, or undefined.
-export const nameTaken = (list, name, index) => { const n = name.toLocaleLowerCase(); return list.find(a => a.index !== index && a.name.toLocaleLowerCase() === n); };
+export const sameName = (a, b) => { const plain = s => String(s).normalize('NFC').replace(/\u200d/g, '').toLocaleLowerCase(); return plain(a) === plain(b); };
+export const nameTaken = (list, name, index) => list.find(a => a.index !== index && sameName(a.name, name));
 
 // Always starts with account I, the wallet's own address. Drops anything damaged.
 export function cleanAccounts(list, mainAddress) {

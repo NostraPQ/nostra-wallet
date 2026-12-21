@@ -8,9 +8,10 @@ export function coins(units, digits = 8) {
   return `${v < 0n ? '−' : ''}${whole.toLocaleString('en-US')}${part ? `.${part}` : ''}`;
 }
 
-// A comma is read only as a thousands separator (1,250.5). Anything else with a comma ("1,5") is refused, never
-// guessed: dropping the comma would turn 1,5 into 15.
-const THOUSANDS = /^\d{1,3}(,\d{3})+(\.\d+)?$/;
+// A comma is read only as a thousands separator (1,250.5). Anything else with a comma ("1,5", and "0,500", which is half a
+// coin written the other way) is refused, never guessed: dropping the comma would turn 1,5 into 15 and 0,500 into 500.
+// "1,500" alone can mean either, so it is asked about; "1,500.5" and "1,234,567" can't.
+const THOUSANDS = /^[1-9]\d{0,2}(?:(?:,\d{3})+\.\d+|(?:,\d{3}){2,})$/, EITHER = /^([1-9]\d{0,2}),(\d{3})$/;
 const plain = input => { const s = String(input ?? '').trim(); return s.includes(',') ? (THOUSANDS.test(s) ? s.replaceAll(',', '') : null) : s; };
 
 export function toUnits(input) {
@@ -20,10 +21,13 @@ export function toUnits(input) {
 }
 
 // Returns '' when the amount can be read and is above zero, or a sentence saying what to fix.
-export function amountProblem(input) {
+// `typed`: the comma was typed on keys that may have no dot, so three decimals are shown with a fourth: "1,2340" can only mean one thing.
+export function amountProblem(input, typed = false) {
   const raw = String(input ?? '').trim();
   if (!raw) return 'Enter an amount, like 1.5.';
   if (/^[-−–]/.test(raw)) return 'Amounts can’t be negative.';
+  const either = EITHER.exec(raw);
+  if (either) return `“${raw}” can be read two ways. Write ${either[1]}${either[2]} or ${either[1]}.${either[2].replace(/0+$/, '').padEnd(1, '0').replace(/^...$/, typed ? '$&0' : '$&')}.`;
   const s = plain(raw);
   if (s === null) return 'Use a dot for decimals, like 1.5.';
   if (!/^\d*(\.\d*)?$/.test(s) || s === '.') return 'Write the amount as a number, like 1.5.';
@@ -52,26 +56,33 @@ export const isAddress = a => !addressProblem(a);
 // Payment requests. nostra:0x…?amount=1.5&note=Lunch — what the QR code holds when an amount or a note is asked for.
 // Browsers only let websites open links that start with web+, so web+nostra: is read the same way.
 export const NOTE_MAX = 140;
-export const cleanNote = note => String(note ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, NOTE_MAX);
+// Without the characters that turn text around or can't be seen: a note must read as it was written.
+export const plainText = v => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '');
+// Whole characters, so an emoji is never cut in half.
+export const cutText = (s, most) => { let out = ''; for (const c of s) { if (out.length + c.length > most) break; out += c; } return out; };
+export const cleanNote = note => cutText(plainText(note).trim(), NOTE_MAX);
 // `network` ('mainnet' or 'testnet'): the one the coins are asked on. The same address is good on both, so a request says
-// which. Older wallets and the command line read the link as before.
+// which. It stands first: a terminal cuts a link at the first "&", and the network must not be what is lost. Older wallets and
+// the command line read the link as before, in any order.
 export function paymentLink(address, amount, note = '', network = '') {
   if (!isAddress(address)) throw new Error(addressProblem(address));
   const units = amount ? toUnits(amount) : null, n = cleanNote(note);
-  const q = [units ? `amount=${coins(units).replaceAll(',', '')}` : '', n ? `note=${encodeURIComponent(n)}` : ''].filter(Boolean).join('&');
-  return q ? `nostra:${address}?${q}${LINK_NETWORKS.includes(network) ? `&network=${network}` : ''}` : address;
+  const q = [LINK_NETWORKS.includes(network) ? `network=${network}` : '', units ? `amount=${coins(units).replaceAll(',', '')}` : '', n ? `note=${encodeURIComponent(n)}` : ''].filter(Boolean).join('&');
+  return units || n ? `nostra:${address}?${q}` : address;
 }
 
 const LINK_NETWORKS = ['mainnet', 'testnet'];
 export function readLink(input) {
   const s = String(input ?? '').trim();
-  const m = /^(?:(?:web\+)?nostra:(?:\/\/)?)?(0x[0-9a-f]{64})(?:\?(.*))?$/.exec(s);
+  // The scheme in any case (RFC 3986, 3.1), and the address too: it is kept in lower case, as Send does with a typed one.
+  const m = /^(?:(?:web\+)?nostra:(?:\/\/)?)?(0x[0-9a-f]{64})(?:\?(.*))?$/i.exec(s);
   if (!m) return null;
   const q = new URLSearchParams(m[2] ?? ''), amount = q.get('amount') ?? '';
-  if (amount && toUnits(amount) === null) return null;
-  const note = cleanNote(q.get('note')), network = q.get('network') ?? '';
+  // A bad amount doesn't make the link unreadable: the address is filled in and the amount's own problem is said.
+  const bad = amount && toUnits(amount) === null ? amountProblem(amount) || 'That amount can’t be read. Write it as a number, like 1.5.' : '';
+  const note = cleanNote(q.get('note')), network = (q.get('network') ?? '').toLowerCase();
   if (network && !LINK_NETWORKS.includes(network)) return null; // for a network this wallet doesn't know: not read as one for this network
-  return { address: m[1], amount, ...(note && { note }), ...(network && { network }) };
+  return { address: m[1].toLowerCase(), amount: bad ? '' : amount, ...(bad && { amountProblem: bad }), ...(note && { note }), ...(network && { network }) };
 }
 
 // 0x1a2b 3c4d …: an address in groups of four, so it can be read aloud and compared.

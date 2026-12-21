@@ -15,6 +15,7 @@ export function byDay(account, { days = 14, now = Date.now() / 1000 } = {}) {
     if (!p.time) continue;
     const d = at.get(dayKey(p.time));
     if (!d) continue;
+    if (p.kind === 'keyChange') { d.fees += BigInt(p.fee); continue; } // it moves no coins: only its fee counts
     if (p.from === account.address) { d.out++; d.sent += BigInt(p.amount); d.fees += BigInt(p.fee); }
     if (p.to === account.address) { d.in++; d.received += BigInt(p.amount); }
   }
@@ -24,6 +25,7 @@ export function byDay(account, { days = 14, now = Date.now() / 1000 } = {}) {
 export function totals(account, reward = 10n * 100_000_000n) {
   let sent = 0n, received = 0n, fees = 0n, outCount = 0, inCount = 0;
   for (const p of account.payments ?? []) {
+    if (p.kind === 'keyChange') { fees += BigInt(p.fee); continue; }
     if (p.from === account.address) { sent += BigInt(p.amount); fees += BigInt(p.fee); outCount++; }
     if (p.to === account.address) { received += BigInt(p.amount); inCount++; }
   }
