@@ -3,8 +3,8 @@ import { cut } from '../../core/money.js';
 import { $, $$, esc, eyes, icon, modal, nf, speed, toast, dropdowns } from './dom.js';
 import { ask, isUnlocked, lock, setAutoLock, setUnlocked, whenLocked } from './keys.js';
 import { idbGet } from './idb.js';
-import { DESKTOP, PICKED, host, useAdapter } from './host.js';
-import { accountActs, accountName, forgetFaucet, go, here, isWatch, loadAccount, loadData, me, netChip, netName, netTag, network, node, onTest, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
+import { DESKTOP, everyNode, host, useAdapter } from './host.js';
+import { accountActs, accountName, forgetFaucet, go, here, isWatch, loadAccount, loadData, me, netChip, netName, netSwitch, netTag, network, node, onNetSwitch, onTest, reopen, saveAccounts, shownAccounts, state, thisWallet, tryAgain } from './state.js';
 import { fileNetwork, fileProblem, networkNamed, webChoices } from '../../core/networks.js';
 import { MAX_ACCOUNTS, NAME_MAX, defaultName, nextIndex, cleanName, nameTaken } from '../../core/accounts.js';
 import { readLink } from '../../core/money.js';
@@ -301,6 +301,7 @@ function shell() {
   const [, name = 'overview'] = location.hash.split('/');
   $$('#nav a, #tabbar a').forEach(el => (el.dataset.k === (name === 'tx' ? 'history' : name.split('?')[0]) ? el.setAttribute('aria-current', 'page') : el.removeAttribute('aria-current')));
   wire('#lock', el => { el.hidden = !isUnlocked(); });
+  netTop();
 }
 
 // Opening another wallet from the Wallets sheet, without leaving the screen.
@@ -339,8 +340,7 @@ async function useAccount(index, say = true) {
   if (index === state.active && state.info?.address) return;
   state.info = await ask('useAccount', { index });
   state.active = index; state.account = null;
-  await saveAccounts();
-  accountsChanged();
+  try { await saveAccounts(); } finally { accountsChanged(); } // the keys are this account's now, so the screen says so even if the choice couldn't be kept
   if (say) toast(`Now using ${accountName()}.`, 'good');
 }
 // A name field in a dialog: Enter saves, the problem shows under the field, and empty goes back to Account N.
@@ -427,20 +427,27 @@ async function showAccount(index) {
 const FIND_GAP = 5;
 async function findAccounts(say = () => {}) {
   if (!isUnlocked() || state.info?.kind !== 'phrase') throw new Error('Looking for accounts needs a wallet made from 24 words.');
-  const found = []; let misses = 0;
+  // Asked on every network: an account used on the testnet only, or on the mainnet only, is still this wallet's.
+  const found = [], whose = state.vault.address, nodes = everyNode(), away = new Set(); let misses = 0;
   for (let index = 1; index < MAX_ACCOUNTS && misses < FIND_GAP; index++) {
     if (state.accounts.some(a => a.index === index)) { misses = 0; continue; }
     say(`Checking ${defaultName(index)}…`);
     const { address } = await ask('addAccount', { index });
-    let acc;
-    try { acc = await node.account(address); } catch { throw new Error('The node didn’t answer, so nothing was checked. Try again in a moment.'); }
-    const used = BigInt(acc?.balance ?? 0) > 0n || Number(acc?.count ?? 0) > 0 || (acc?.payments?.length ?? 0) > 0 || Number(acc?.mined?.count ?? 0) > 0 || Number(acc?.nonce ?? 0) > 0;
+    const isUsed = acc => BigInt(acc?.balance ?? 0) > 0n || Number(acc?.count ?? 0) > 0 || (acc?.payments?.length ?? 0) > 0 || Number(acc?.mined?.count ?? 0) > 0 || Number(acc?.nonce ?? 0) > 0;
+    const answers = await Promise.all(nodes.map(n => n.node.account(address).then(isUsed, () => { away.add(n.label); return false; })));
+    if (away.size === nodes.length) throw new Error('The node didn’t answer, so nothing was checked. Try again in a moment.');
+    if (state.vault?.address !== whose) throw new Error('Another wallet was opened, so the search stopped.');
+    const used = answers.some(Boolean);
     if (!used) { misses++; continue; }
     misses = 0;
     state.accounts = [...state.accounts, { index, name: defaultName(index), address }].sort((x, y) => x.index - y.index);
     await saveAccounts(); found.push(defaultName(index));
   }
   if (found.length) accountsChanged();
+  // What was looked at, in words, for the line under the accounts.
+  const asked = nodes.map(n => n.label).filter(l => l && !away.has(l)), missed = [...away].filter(Boolean);
+  found.none = `No other used accounts${asked.length ? ` on the ${asked.join(' or the ')}` : ''}.${missed.length ? '' : ' Everything from your words is here.'}`;
+  found.missed = missed.length ? ` The ${missed.join(' and the ')} didn’t answer, so it wasn’t checked.` : '';
   return found;
 }
 // Wallets. Opening another locks the open one first: only one wallet's keys are ever in memory.
@@ -497,7 +504,7 @@ function removeWallet(id) {
     d.busy = true; yes.disabled = true;
     try {
       const open = id === state.wallets.current;
-      await host.removeWallet(id);
+      await host.removeWallet(id, w.kind);
       d.busy = false; d.close(); state.wallets = await host.wallets(); forgetFaucet([w.address], !state.wallets.list.length);
       if (open) { await reopen(); lock(); go(state.vault ? '#/overview' : '#/welcome'); }
       else { state.wallets = await host.wallets(); accountsChanged(); }
@@ -567,7 +574,7 @@ async function render() {
   shown = here;
   try {
     await screen.run?.(end => ends.push(end));
-    if (mine === drawn && screen.live && state.status && !state.wrongNet) await freshen(screen, mine);
+    if (mine === drawn && screen.live && state.status && !network().problem) await freshen(screen, mine);
   } catch (e) {
     if (mine === drawn && $('#view')) $('#view').querySelector('.page, .stage-body')?.insertAdjacentHTML('beforeend', `<div class="note bad mt">${esc(e.message)}</div>`);
   }
@@ -593,7 +600,7 @@ async function freshen(screen = current, mine = drawn) {
 }
 
 // Every few seconds: the node's status. When a block arrives or a payment starts waiting, the screen updates.
-let asking = false, lastTip = { id: null, at: 0 };
+let checking = false, lastTip = { id: null, at: 0 };
 // The node connection as a small dot on the wallet picture in the rail (green, amber, red), said in words too.
 function netState(kind, text) {
   NET.kind = kind === 'up' ? 'up' : kind === 'down' ? 'down' : 'soon';
@@ -617,16 +624,60 @@ function netState(kind, text) {
   explorerLinks();
   $$('.pnet').forEach(t => { t.outerHTML = netChip(); });
   $$('.face .unit').forEach(u => { u.innerHTML = netTag(); });
-  wire('#netnote', p => { p.hidden = onTest(); });
+  netTop();
 }
 // A clear notice when the node doesn't answer, or answers for another network, with a retry and a way to Settings.
 const nodeForm = el => el.querySelector('a[href="#/settings"]')?.addEventListener('click', () => {
   if (!location.hash.startsWith('#/settings')) return;
   $('#nf')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); $('#nf input')?.focus({ preventScroll: true });
 });
+// On the website the network is a switch, Mainnet | Testnet, at the top of every screen: in the header, and on phones in
+// a row of its own. An open wallet on the testnet also says that its coins have no value, with one press to the mainnet.
+// While a new wallet is being made it is out of the way, so its words aren't lost by a press.
+function netTop() {
+  const web = !DESKTOP && webChoices().length > 1;
+  for (const id of ['#nettop', '#netrow']) wire(id, el => {
+    el.hidden = !web; if (!web) return;
+    const now = here().id, b = el.querySelector(`[data-n="${now}"]`);
+    if (!b) el.innerHTML = netSwitch(`${id.slice(1)}s`);
+    else if (b.getAttribute('aria-pressed') !== 'true') for (const x of el.querySelectorAll('[data-n]')) x.setAttribute('aria-pressed', String(x === b)); // the same buttons, so focus stays
+  });
+  wire('#testline', el => { el.hidden = !web || here().id !== 'testnet' || !(isUnlocked() || isWatch()); });
+}
+for (const id of ['#nettop', '#netrow', '#testline', '#offline']) wire(id, el => onNetSwitch(el, toast));
+// After the switch: the same screen, drawn again for the other network. A payment's own page belongs to the network it
+// was made on, so that one goes to the list. Whatever was open over the screen (a payment to confirm) is closed.
+let toldOnce = false;
+// "Skip to the content" (index.html): the first stop for the keyboard. The address bar keeps its screen (#/…), so the link
+// only moves the focus to the screen itself.
+$('.skip')?.addEventListener('click', e => { e.preventDefault(); $('#view')?.focus(); });
+addEventListener('networkchange', () => {
+  for (const dlg of document.querySelectorAll('dialog[open]')) { try { dlg.close(); } catch { dlg.remove(); } }
+  checking = false; lastTip = { id: null, at: 0 }; places.clear();
+  if (!document.body.classList.contains('bare')) {
+    toast(`You are on the ${here().label.toLowerCase()}.${toldOnce ? '' : ' Same wallet, same address, separate coins.'}`, 'good'); toldOnce = true;
+  }
+  if (isTx(location.hash)) location.replace('#/history'); else render();
+  netState('sync', 'Connecting…');
+  if (me() && (isWatch() || isUnlocked())) loadAccount().catch(() => {});
+  check();
+});
+// Keys without 24 words, from an older wallet, work on one network only (core/networks.js). Whole sentences for each, so
+// they can be translated. The switch takes the person to the network where the wallet works.
+const ONE_ONLY = {
+  testnet: { title: 'This wallet works on the testnet only.', line: 'It holds keys without 24 words, from an older wallet. It can’t send on the mainnet, so don’t receive mainnet coins with it. Make a wallet with 24 words for that.', go: 'Go to the testnet' },
+  mainnet: { title: 'This wallet works on the mainnet only.', line: 'It holds keys without 24 words, from an older wallet. It can’t send on the testnet. Make a wallet with 24 words for that.', go: 'Go to the mainnet' },
+};
 function offline(error, wrong = null, behind = '') {
   document.body.classList.toggle('is-offline', Boolean(error || wrong));
   wire('#offline', el => {
+    const only = !DESKTOP && wrong && !error && network().problem === '' ? ONE_ONLY[networkNamed(fileNetwork(state.vault, state.seen))?.id] : null;
+    el.classList.toggle('choice', Boolean(only)); el.setAttribute('role', only ? 'region' : 'alert');
+    if (only) { // nothing is broken: a calm note, not an error
+      if (el.dataset.only !== only.title || el.hidden) { el.dataset.only = only.title; el.classList.remove('calm', 'net'); el.innerHTML = `<div class="ch-t"><b>${only.title}</b><span>${only.line}</span></div><div class="row"><button class="btn main" type="button" data-n="${networkNamed(fileNetwork(state.vault, state.seen)).id}">${only.go}</button></div>`; }
+      el.hidden = false; document.body.classList.remove('is-offline'); return;
+    }
+    delete el.dataset.only;
     el.classList.toggle('calm', Boolean(behind && !wrong && !error));
     el.classList.toggle('net', Boolean(wrong)); // another network: the reason stays in view on every screen
     if (behind && !wrong && !error) { // not a fault, but what the wallet shows may be old or not real
@@ -634,15 +685,9 @@ function offline(error, wrong = null, behind = '') {
       el.hidden = false; return;
     }
     if (wrong) { // the node, or the wallet file, is on another network: nothing is signed or sent, and there is no button to go on anyway
-      // On the website, a wallet file for another network it can switch to gets that switch here: "Use the testnet".
-      const its = !DESKTOP && wrong[2] ? webChoices().find(n => n.name === wrong[2] && n.id !== here().id) : null;
       el.innerHTML = `<div><b>${esc(wrong[0])}</b><span>${esc(wrong[1])}</span></div>
-        <div class="row">${its ? `<button class="btn sm" type="button" data-use="${esc(its.id)}">Use the ${esc(its.label.toLowerCase())}</button>` : ''}${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
+        <div class="row">${DESKTOP ? '<a class="btn sm" href="#/settings">Open settings</a>' : ''}<button class="btn sm ghost" type="button" data-retry>Try again</button></div>`;
       el.querySelector('[data-retry]').onclick = () => check(); nodeForm(el);
-      el.querySelector('[data-use]')?.addEventListener('click', e => {
-        try { localStorage.setItem(PICKED, e.currentTarget.dataset.use); } catch { return toast('This browser can’t keep the choice.', 'bad'); }
-        location.reload();
-      });
       el.hidden = false; return;
     }
     if (!error) { el.hidden = true; return; }
@@ -654,7 +699,7 @@ function offline(error, wrong = null, behind = '') {
   });
 }
 async function check() {
-  if (asking) return; asking = true;
+  if (checking) return; checking = true;
   try {
     // the network's description is asked for at the same time as the status, not after it (one wait instead of two)
     const [now, nw] = await Promise.all([node.status(), state.network ? null : node.network().catch(() => null)]);
@@ -665,24 +710,24 @@ async function check() {
     if (nw && !state.network) state.network = nw;
     // No new block for 10 minutes on a network that aims for one every few seconds or minutes: probably catching up or stalled.
     const quiet = Date.now() - lastTip.at > 10 * 60_000;
-    // The node's network is read against this wallet's own list, and the open wallet file against the node's network
-    // (core/networks.js). A file is for one network: on any other, nothing is signed or sent, and the notice says why.
+    // The node's network is read against this wallet's own list and the network it is set to. A wallet with 24 words works
+    // on every network; one with keys alone keeps to its own (core/networks.js). Otherwise nothing is signed or sent.
     const read = network(), mine = read.network && !read.problem ? fileProblem(state.vault, read.network, state.seen, state.info?.kind) : '';
     state.wrongNet = read.problem ? `${read.text} Nothing is signed or sent here.` : mine;
-    const wrong = read.problem ? ['This node is on another network', state.wrongNet] : mine ? ['This wallet is for another network', mine, networkNamed(fileNetwork(state.vault, state.seen))?.name ?? ''] : null;
+    const wrong = read.problem ? ['This node is on another network', state.wrongNet] : mine ? ['This wallet is for another network', mine] : null;
     // A node that is still reading the chain, or a private practice network, is said plainly: what shows may be old or not real.
     const practice = read.network?.kind === 'practice', catching = now.synced === false && !practice;
     const behind = catching ? ['This node is still catching up', `It is at block ${nf(now.height)} and is still reading the chain from other nodes. Balances and payments here may be out of date until it has caught up.`]
       : practice ? ['Practice network', `This node is on “${read.network.name}”, a private network for developers, not the Nostra testnet.`] : '';
-    netState(wrong ? 'down' : quiet || catching ? 'sync' : 'up', wrong ? 'Another network' : catching ? `Catching up, at block ${nf(now.height)}` : quiet ? `Waiting for blocks, at ${nf(now.height)}` : `Connected, block ${nf(now.height)}`);
+    netState(read.problem ? 'down' : quiet || catching ? 'sync' : 'up', read.problem ? 'Another network' : catching ? `Catching up, at block ${nf(now.height)}` : quiet ? `Waiting for blocks, at ${nf(now.height)}` : `Connected, block ${nf(now.height)}`);
     offline(null, wrong, behind);
-    if ((changed || first) && current?.live && (isUnlocked() || isWatch())) await freshen();
+    if ((changed || first) && !read.problem && current?.live && (isUnlocked() || isWatch())) await freshen();
   } catch (e) {
     state.online = false;
     netState('down', 'Offline');
     offline(e);
   }
-  asking = false;
+  checking = false;
 }
 
 async function minerPill() {
@@ -715,6 +760,7 @@ whenLocked(() => {
   // Nothing of the open wallet stays on screen or within reach: a signed payment waiting for "Send", the Wallets
   // list with its names and balances, any other dialog.
   for (const dlg of document.querySelectorAll('dialog[open]')) { try { dlg.close(); } catch { dlg.remove(); } }
+  state.paying = false; state.payWait = null;
   render();
 });
 addEventListener('hashchange', render);
@@ -769,7 +815,7 @@ async function start() {
     if (state.settings.adapter) useAdapter(state.settings.adapter);
     setAutoLock(state.settings.autoLock ?? 10);
     state.wallets = await host.wallets();
-    state.vault = await host.loadVault();
+    state.vault = await host.loadVault(); state.wallets.current = host.opened?.() ?? state.wallets.current; // named by what was opened
     await loadData();
   } catch (e) {
     $('#view').innerHTML = `<div class="note bad" style="margin:40px">${esc(e.message)}</div>`; firstPaint(); return;

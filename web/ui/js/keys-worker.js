@@ -11,14 +11,24 @@ import { KDF, lockVault, openVault, passwordProblem } from '../../core/vault.js'
 import { makeFileProof } from '../../core/fileproof.js';
 import { keyChangeFee, prepareKeyChange } from '../../core/keychange.js';
 import { prepareRecovery } from '../../core/recovery.js';
+import { heightProblem } from '../../core/trust.js';
+// One step up past the site's top, as core/ does: a browser stays at /clavis/, a test copy finds the project's clavis/.
+import { ml_dsa65 } from '../../../../clavis/vendor/post-quantum/ml-dsa.js';
+import { slh_dsa_sha2_128s } from '../../../../clavis/vendor/post-quantum/slh-dsa.js';
+
+// A file's public keys are never believed: they are worked out again from its secret ones. Otherwise a file could carry
+// someone else's public keys (and so their address) beside other secret keys: it would show that address to be paid to,
+// and nothing it signs would count (report I4, 16 Dec; found 14 Dec as case D).
+const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+const keysBelong = k => sameBytes(ml_dsa65.getPublicKey(k.lattice.secretKey), k.lattice.publicKey) && sameBytes(slh_dsa_sha2_128s.getPublicKey(k.hash.secretKey), k.hash.publicKey);
 
 let secret = null; // { kind, entropy?, generation?, keys? }
 let keys = null; // the keys of the account in use (account I uses the current key generation)
 let main = ''; // the wallet's address: account I, which the wallet file is bound to
 let address = ''; // the address of the account in use
 let account = 0;
-let home = ''; // the network the open wallet's file is for (its name): the only one these keys sign for
-let anyNet = false; // a 24-word file with no network line: it signs for any network on the list (core/networks.js)
+let home = ''; // a file with keys but no 24 words: the one network it signs for (its name)
+let anyNet = false; // a wallet made from 24 words: it signs for any network on the list (core/networks.js)
 let pending = null; // 32 random bytes waiting for a password, while a new wallet is being made
 let ready = null; // the keys and address for `pending`, made in the background while the words are written down
 
@@ -41,7 +51,7 @@ function wipe() {
   if (keys && keys !== secret?.keys) wipeKeys(keys);
   if (secret?.entropy) secret.entropy.fill(0);
   if (secret?.keys) wipeKeys(secret.keys);
-  secret = null; keys = null; account = 0; home = ''; anyNet = false;
+  secret = null; keys = null; account = 0; home = ''; anyNet = false; main = ''; address = '';
 }
 function switchTo(index) {
   if (!secret) throw new Error('Unlock the wallet first.');
@@ -56,7 +66,8 @@ function switchTo(index) {
 // before signing (a key change happens on one network only; the same words may have changed keys elsewhere, in
 // another app too). The number in the wallet file is only a remembered copy. Account I is the one whose keys change.
 function atGeneration(generation) {
-  if (secret.kind !== 'phrase') return;
+  // A file with keys but no 24 words has only its first keys: if the chain says they were changed, they can't sign there.
+  if (secret.kind !== 'phrase') { if (Number(generation) > 0) throw new Error('This account changed its keys, and this wallet file has only its first keys. Nothing was signed.'); return; }
   if (!Number.isInteger(generation) || generation < 0 || generation > 0xffff) throw new Error('The wallet needs this network’s count of key changes first. Nothing was signed.');
   if (account !== 0) {
     if (generation !== 0) throw new Error('This account changed its keys elsewhere. This wallet can’t sign for it yet. Nothing was signed.');
@@ -77,14 +88,17 @@ function listed(network) {
   if (!on || on.hidden || !on.genesis) throw new Error('This wallet doesn’t work with that network.');
   return { name: on.name, genesis: on.genesis };
 }
-// A new wallet's file is made for one network, named when it is made.
+// A new wallet made from 24 words works on every network, so its file names none. Keys without words keep to the network
+// they were brought in on.
 function settle(network) {
-  home = listed(network).name; anyNet = false;
+  const on = listed(network).name; anyNet = secret.kind === 'phrase'; home = anyNet ? '' : on;
 }
-// The keys sign for the network their wallet file names, and for no other. This is checked here, next to the
-// keys, as well as on the page.
-function signingFor(network) {
+// What may be signed for a network, checked here, next to the keys, as well as on the page. `confirmed` is the name of
+// the network the person saw when they said yes: if the page is on another one by now, nothing is signed.
+function signingFor(network, confirmed) {
   const on = listed(network);
+  if (confirmed === undefined) throw new Error('This page is from before an update. Nothing was signed. Reload the page and try again.');
+  if (confirmed !== on.name) throw Object.assign(new Error('The network changed after you confirmed. Nothing was signed.'), { final: true });
   if (anyNet) return on;
   if (!home || on.name !== home) throw new Error('This wallet file is for another network. Nothing was signed.');
   return on;
@@ -112,11 +126,13 @@ function sigView(payment, network, given = null) {
     hash: { name: 'SLH-DSA-SHA2-128s', key: keys ? toHex(keys.hash) : '', signature: toHex(payment.hashSignature), valid: check(checkHash) },
   };
 }
-// The last block a payment may go into: about a day after `height`, as the CLI wallet and the faucet do.
+// The last block a payment may go into: about a day after `height`, as the CLI wallet and the faucet do. The height is the
+// node's word, so one the clock can't explain is refused (core/trust.js): a node that made one up could get a payment
+// signed that never expires.
 const expiresAfter = (network, height) => {
-  const h = Number(height);
-  if (!Number.isSafeInteger(h) || h <= 0) return 0;
-  return expiryFrom(networkNamed(network?.name) ?? { blockSeconds: 60 }, h);
+  const known = networkNamed(network?.name), problem = heightProblem(known, height);
+  if (problem) throw new Error(problem);
+  return expiryFrom(known, Number(height));
 };
 
 const jobs = {
@@ -147,6 +163,7 @@ const jobs = {
   async importOld({ backup, password, newPassword, network }) {
     listed(network);
     const read = await importBackup(JSON.stringify(backup), password);
+    if (!keysBelong(read)) { wipeKeys(read); throw new Error('This wallet file’s keys don’t belong together. It was changed, or it isn’t a real wallet file.'); }
     use({ kind: 'keys', keys: read });
     settle(network);
     return { ...summary(), vault: await sealed(newPassword || password) };
@@ -154,11 +171,15 @@ const jobs = {
   // `seen`: for a file from before files named their network, the network this device first used it on.
   async open({ vault, password, account: index = 0, reseal = false, seen = '' }) {
     const s = await openVault(vault, password);
+    // The file's secret must make its address before it is used. A file that fails leaves nothing unlocked: its own
+    // secret and whatever was open before are wiped, the addresses too (report WL-06, 20 Dec).
+    const drop = () => { s.entropy?.fill(0); if (s.keys) wipeKeys(s.keys); wipe(); };
+    if (s.kind === 'keys' && !(keysBelong(s.keys) && keysAddress(s.keys) === vault.address)) { drop(); throw new Error('This wallet file’s keys don’t match its address.'); }
+    if (s.kind === 'phrase' && addressFor(s.entropy) !== vault.address) { drop(); throw new Error('This wallet file’s words don’t match its address.'); }
+    let any, from;
+    try { any = anyNetwork(vault, s.kind); from = any ? '' : fileNetwork(vault, seen); } catch (e) { drop(); throw e; }
     use({ ...s, address: vault.address });
-    anyNet = anyNetwork(vault, s.kind);
-    home = anyNet ? '' : fileNetwork(vault, seen);
-    if (s.kind === 'keys' && keysAddress(s.keys) !== vault.address) { wipe(); throw new Error('This wallet file’s keys don’t match its address.'); }
-    if (s.kind === 'phrase' && addressFor(s.entropy) !== vault.address) { wipe(); throw new Error('This wallet file’s words don’t match its address.'); }
+    anyNet = any; home = from;
     if (index) { try { switchTo(index); } catch { /* falls back to account I */ } }
     // A file brought in from outside may have been made with lighter lock settings (fewer scrypt rounds), which
     // makes its password cheaper to guess. It is locked again the current way before it is kept. If its password is
@@ -190,9 +211,10 @@ const jobs = {
     if (wrong.length) wrongChecks++;
     return { wrong };
   },
-  recovery({ backup, days, network, nonce, generation }) {
+  recovery({ backup, days, network, nonce, generation, signer, confirmed }) {
     if (!keys) throw new Error('Unlock the wallet first.');
-    const on = signingFor(network);
+    if (signer !== undefined && signer !== address) throw new Error('The wallet open for signing isn’t the one on screen. Nothing was signed. Lock the wallet and open it again.');
+    const on = signingFor(network, confirmed);
     atGeneration(generation);
     return prepareRecovery({ keys, address, backup, days, network: on.name, nonce });
   },
@@ -203,23 +225,31 @@ const jobs = {
     if (s.kind !== 'phrase') { wipeKeys(s.keys); throw new Error('This wallet came from an older file, so it has no 24 words. Make a new wallet and move the coins to keep a word backup.'); }
     try { return { words: entropyToPhrase(s.entropy).split(' ') }; } finally { s.entropy.fill(0); }
   },
+  // A new password for the open wallet's own file. Only that file, opened with its password, is locked again: its own
+  // secret, never the one held here. Locking the open wallet's secret under any file's password would let code in the
+  // page take the words without this wallet's password, with a dummy file of its own (GHSA-f3c2, 20 Dec 2026).
   async changePassword({ vault, password, newPassword }) {
-    const s = await openVault(vault, password); s.entropy?.fill(0); wipeKeys(s.keys);
-    return { vault: await sealed(newPassword) };
+    if (!secret) throw new Error('Unlock the wallet first.');
+    const s = await openVault(vault, password);
+    try {
+      const own = vault?.address === main && s.kind === secret.kind && (s.kind === 'phrase' ? addressFor(s.entropy) === main : keysAddress(s.keys) === main);
+      if (!own) throw new Error('That isn’t this wallet’s file. Nothing was changed.');
+      const keep = s.kind === 'phrase' ? { kind: 'phrase', entropy: s.entropy, generation: s.generation } : { kind: 'keys', keys: s.keys };
+      return { vault: await lockVault({ address: main, secret: keep, password: newPassword, ...(home && { network: home }) }) };
+    } finally { s.entropy?.fill(0); if (s.keys) wipeKeys(s.keys); }
   },
   // `payment.from` set: the short form, for an account whose keys the chain keeps (core/node.js signingFields).
   // `height` is the node's newest block: the payment expires about a day after it.
   // `signer`: the address the page shows as the sender. If the keys here are another wallet's or account's, nothing
   // is signed (the page and the worker must never disagree on who pays).
-  sign({ payment, network, height = 0, generation, signer }) {
+  sign({ payment, network, height = 0, generation, signer, confirmed }) {
     if (!keys) throw new Error('Unlock the wallet first.');
     if (signer !== undefined && signer !== address) throw new Error('The wallet open for signing isn’t the one on screen. Nothing was signed. Lock the wallet and open it again.');
     if (payment.from !== undefined && payment.from !== address) throw new Error('This payment names another account as the sender. Nothing was signed.');
-    const on = signingFor(network);
+    const on = signingFor(network, confirmed);
     atGeneration(generation);
-    // A payment always carries a last block. Without the node's newest block it would never expire, so nothing is signed.
+    // A payment always carries a last block, from the node's newest block, checked against the clock (expiresAfter).
     const expires = expiresAfter(on, height);
-    if (!expires) throw new Error('The node hasn’t said its newest block yet. Nothing was signed. Try again in a moment.');
     const p = { to: payment.to, amount: BigInt(payment.amount), fee: BigInt(payment.fee), nonce: BigInt(payment.nonce), ...(payment.from !== undefined && { from: payment.from }), expires };
     const hex = toHex(signPayment(keys, p, on));
     return { hex, view: sigView(decodePayment(fromHex(hex), on), on, { lattice: keys.lattice.publicKey, hash: keys.hash.publicKey }) };
@@ -227,15 +257,14 @@ const jobs = {
   // Checks both signatures of any payment, on this device. `keys` are the sender's keys the node keeps, for the
   // short forms that leave them out.
   verify({ hex, network, keys: given = null }) { const on = listed(network); return sigView(decodePayment(fromHex(hex), on), on, given); },
-  keyChange({ network, nonce, generation, keysStored, height = 0, signer }) {
+  keyChange({ network, nonce, generation, keysStored, height = 0, signer, confirmed }) {
     if (!secret) throw new Error('Unlock the wallet first.');
     if (signer !== undefined && signer !== address) throw new Error('The wallet open for signing isn’t the one on screen. Nothing was signed. Lock the wallet and open it again.');
     if (secret.kind !== 'phrase') throw new Error('Key changes need a wallet made from 24 words.');
     if (account !== 0) throw new Error('Key changes work for Account I for now. Switch to it first.');
-    const on = signingFor(network);
+    const on = signingFor(network, confirmed);
     atGeneration(generation);
     const expires = expiresAfter(on, height);
-    if (!expires) throw new Error('The node hasn’t said its newest block yet. Nothing was signed. Try again in a moment.');
     const stored = Boolean(keysStored) || generation > 0, fee = keyChangeFee(stored, networkNamed(on.name)?.feePerKB); // its network's rate
     return prepareKeyChange({ entropy: secret.entropy, generation, address, network: on, nonce: BigInt(nonce), keysStored: stored, fee, expires });
   },
@@ -246,8 +275,21 @@ const jobs = {
     const first = secret.kind === 'phrase' ? keysFor(secret.entropy, 0, 0) : secret.keys;
     try { return makeFileProof(first, main, data); } finally { if (first !== secret.keys) wipeKeys(first); }
   },
-  publicKeys() {
+  // Whether public keys a node gave are this wallet's own, for this account and any key generation up to `upTo` (the
+  // network's count of key changes, at most 64). A node can name any keys; only the wallet's own may prove a payment number.
+  ownKeys({ lattice, hash, upTo = 0 }) {
+    if (!secret) throw new Error('Unlock the wallet first.');
+    const same = k => toHex(k.lattice.publicKey) === lattice && toHex(k.hash.publicKey) === hash;
+    if (secret.kind !== 'phrase' || account !== 0) return same(keys);
+    // At most a few past the count this file remembers, so a node can't make the worker work through 64 key pairs.
+    const top = Math.min(Math.max(0, Math.floor(Number(upTo) || 0)), 64, (Number(secret.generation) || 0) + 8);
+    for (let g = 0; g <= top; g++) { const k = keysFor(secret.entropy, g); try { if (same(k)) return true; } finally { wipeKeys(k); } }
+    return false;
+  },
+  // The keys in use on one network: `generation` is that network's own count of key changes for this account.
+  publicKeys({ generation }) {
     if (!keys) throw new Error('Unlock the wallet first.');
+    atGeneration(generation);
     return { lattice: toHex(keys.lattice.publicKey), hash: toHex(keys.hash.publicKey), generation: secret.generation ?? 0 };
   },
 };

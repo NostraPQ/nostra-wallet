@@ -64,10 +64,12 @@ const FROM_ART = { mint: 'nummus', forum: 'nummus', denar: 'nummus', arca: 'cist
 // On the start screens the tall frame is used, except between 601 and 860px wide, where the stone panel becomes a
 // wide strip above the form and the wide frame fits it without cutting the object off.
 const STRIP = '(min-width:601px) and (max-width:860px)';
-const scena = (art, tall = false) => {
+// `strip`: between 601 and 860px the wide frame instead of the tall one. The start screens that show their picture whole
+// (15b) keep the tall frame at every width: nothing is cut, so it fills the space best.
+const scena = (art, tall = false, strip = true) => {
   const k = FROM_ART[art] || (SCENA[art] ? art : 'nummus'), s = SCENA[k], t = tall && s.tall, wide = `ui/art/scena-${k}.webp`, file = t ? `ui/art/scena-${k}-t.webp` : wide;
   const url = f => new URL(f, document.baseURI).href, img = `<img src="${file}" alt="${esc(s.alt)}" decoding="async" fetchpriority="high">`;
-  return `<div class="scena${tall ? ' alta' : ''}" data-scena="${k}" style="--art:url('${url(file)}');--art-w:url('${url(wide)}')">${t ? `<picture><source media="${STRIP}" srcset="${wide}">${img}</picture>` : img}<i class="lux" aria-hidden="true"></i></div>`;
+  return `<div class="scena${tall ? ' alta' : ''}" data-scena="${k}" style="--art:url('${url(file)}');--art-w:url('${url(wide)}')">${t && strip ? `<picture><source media="${STRIP}" srcset="${wide}">${img}</picture>` : img}<i class="lux" aria-hidden="true"></i></div>`;
 };
 
 // The top of every main screen (7 Dec): a white stone plate with the words on the left and the screen's wide
@@ -133,14 +135,18 @@ export function stage({ art, alt = '', la = '', en = '', lead = '', body = '', f
   // Unlock on phones: the short hero (temple cropped to its pediment and doors, no steps).
   // The CSS only applies it at 600px and below, so desktop keeps the full stage.
   const short = close;
+  // The name first (15b): on phones the picture comes before the stone panel, so the panel's header is shown at the top of
+  // the picture instead (the same header, drawn twice; CSS shows one of the two at each width).
+  const top = `${lockup('#/welcome')}${site ? `<a class="site" href="https://nostra.sh" rel="noopener">nostra.sh ${icon('ext')}</a>` : ''}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}<button class="ib stagetheme" type="button" aria-label="Switch light or dark theme" title="Theme">${themeIcon()}</button>${gear ? `<a class="gear" href="#/settings" aria-label="Settings" title="Settings">${icon('gear')}</a>` : ''}`;
   return `<div class="stage${close ? ' close' : ''}${short ? ' hero-short' : ''}">
     <section class="stone-side">
-      <header class="stage-top">${lockup('#/welcome')}${site ? `<a class="site" href="https://nostra.sh" rel="noopener">nostra.sh ${icon('ext')}</a>` : ''}${tag ? `<span class="tag">${esc(tag)}</span>` : ''}<button class="ib stagetheme" type="button" aria-label="Switch light or dark theme" title="Theme">${themeIcon()}</button>${gear ? `<a class="gear" href="#/settings" aria-label="Settings" title="Settings">${icon('gear')}</a>` : ''}</header>
+      <header class="stage-top">${top}</header>
       <div class="stage-body">${close ? '<i class="orn" aria-hidden="true"><b></b></i>' : ''}${la ? `<p class="la" lang="la">${la}</p>` : ''}<h1>${en}</h1>${lead ? `<p class="lead">${lead}</p>` : ''}${body}</div>
     </section>
     <section class="stage-scene vista">
       ${/* 7 Dec: the same white stone plate and engraved scene as the screens inside the wallet, framed taller */ ''}
-      ${scena(art, true)}
+      ${close ? '' : `<header class="stage-top stage-top-lead">${top}</header>`}
+      ${scena(art, true, close)}
       ${foot ? `<div class="stage-foot">${foot}</div>` : ''}${meta ? `<div class="stage-meta">${meta}</div>` : ''}
     </section>
   </div>`;
@@ -213,3 +219,5 @@ document.addEventListener('visibilitychange', () => document.documentElement.cla
 // An address's portrait (ui/js/sigil.js): a small stone bust in a niche, drawn from the address alone, so accounts
 // and contacts can be told apart at a glance. The same one everywhere the address appears.
 export const identicon = (address, size = 40) => sigil(address, size, { cls: 'idc' });
+// The light passes over the first picture once. After that its layer stays off, on every screen, until the next visit.
+addEventListener('animationend', e => { if (e.animationName === 'scena-lux-o') document.documentElement.classList.add('lit'); });

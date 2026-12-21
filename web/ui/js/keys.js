@@ -6,7 +6,7 @@ const SLEPT = 30_000; // a gap this long in a 5-second tick means the computer w
 
 export function ask(job, args) {
   if (!worker) {
-    worker = new Worker(new URL('./keys-worker.js?v=b0a5bc394b889077', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./keys-worker.js?v=a2c1dc918f79f737', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data: { id, answer, error } }) => { const j = jobs.get(id); jobs.delete(id); if (error) j?.no(new Error(error)); else j?.yes(answer); };
     worker.onerror = e => { e.preventDefault?.(); for (const j of jobs.values()) j.no(new Error('The wallet can’t run here. Try a newer browser.')); jobs.clear(); worker = null; };
   }
@@ -41,10 +41,15 @@ function awake() {
 }
 for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, awake, { passive: true });
 
-// Hidden for a minute: lock. Back in time: carry on.
+// Hidden for a minute: lock. Back in time: carry on. A job the key worker is still doing then (a signature check, say)
+// delays the lock by a few seconds at a time, never skips it (report WL-07, 20 Dec).
+const lockIfHidden = () => {
+  if (!document.hidden || !unlocked) return;
+  if (jobs.size) hiddenTimer = setTimeout(lockIfHidden, 5_000); else lock();
+};
 document.addEventListener('visibilitychange', () => {
   clearTimeout(hiddenTimer);
-  if (document.hidden && unlocked) hiddenTimer = setTimeout(() => { if (document.hidden && !jobs.size) lock(); }, HIDDEN_GRACE);
+  if (document.hidden && unlocked) hiddenTimer = setTimeout(lockIfHidden, HIDDEN_GRACE);
 });
 // Timers stop while a computer sleeps, so a long gap between ticks means it slept: lock.
 let tick = Date.now();

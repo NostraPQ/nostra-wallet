@@ -2,10 +2,10 @@
 import { coins } from '../../core/money.js';
 import { cleanAccounts } from '../../core/accounts.js';
 import { cleanBook } from '../../core/book.js';
-import { DEFAULT_NETWORK, NETWORKS, anyNetwork, startNetwork, coinWord, fileNetwork, fileProblem, finalAt, hasFaucet, readNetwork, realCoins, signingNetwork } from '../../core/networks.js';
+import { DEFAULT_NETWORK, NETWORKS, startNetwork, coinWord, finalAt, hasFaucet, readNetwork, realCoins, signingNetwork } from '../../core/networks.js';
 import { esc, icon } from './dom.js';
 import { band } from './scene.js';
-import { DESKTOP, PICKED, host, node, pickedNetwork } from './host.js';
+import { DESKTOP, host, keepPick, node, pickedNetwork, useAdapter, useNetwork } from './host.js';
 
 export const state = {
   hello: null, // what the desktop app or website said about itself
@@ -22,7 +22,9 @@ export const state = {
   labels: {}, // payment id → the owner's label
   seen: '', // the network an older wallet file was first used on, from before files named their network
   wrongNet: '', // why nothing is signed or sent here: the node or the wallet file is on another network ('' : all fine)
+  paying: false, // a payment is being signed or sent: the network can't be switched until it is done
   payLink: null, // a payment request waiting to fill in Send
+  payWait: null, // one made for the other network: it fills in once the wallet is switched there
   wallets: { current: '', list: [] }, // every wallet in this browser: [{ id, name, kind, address }]
   adding: false, // set while a wallet is being added next to the others
 };
@@ -49,7 +51,7 @@ export const thisWallet = () => state.wallets.list.find(w => w.id === state.wall
 // After the open wallet changed (another one opened, or it was removed): its file, accounts and labels.
 export async function reopen() {
   state.wallets = await host.wallets();
-  state.vault = await host.loadVault(); state.info = null; state.account = null; state.after = null; state.seen = ''; state.wrongNet = '';
+  state.vault = await host.loadVault(); state.wallets.current = host.opened?.() ?? state.wallets.current; state.info = null; state.account = null; state.after = null; state.seen = ''; state.wrongNet = ''; state.payWait = null;
   await loadData();
 }
 
@@ -63,38 +65,30 @@ export async function loadData() {
   state.book = cleanBook(book);
   state.labels = labels && typeof labels === 'object' ? labels : {};
   state.seen = typeof seen === 'string' ? seen : '';
-  // A wallet file from before files named their network gets its network written in now (see core/networks.js).
-  // The line sits outside the lock, so no password is needed and the locked part stays byte for byte the same.
-  // Not a file that may be a 24-word one: those work on any network, and keep no network line.
-  if (state.vault && !state.vault.network && !anyNetwork(state.vault)) {
-    state.vault = { ...state.vault, network: fileNetwork(state.vault, state.seen) };
-    host.saveVault(state.vault).catch(() => {}); // kept in memory either way; the next start tries again
-  }
 }
 export const saveAccounts = () => host.saveData('accounts', { main: state.vault.address, list: state.accounts, active: state.active });
 export const saveBook = () => host.saveData('book', state.book);
 export const saveLabels = () => host.saveData('labels', state.labels);
 // What the wallet makes of the node's network: { network, problem, text } (core/networks.js).
-export const network = () => readNetwork(state.status);
-// The network to sign for: the wallet file's own, with this wallet's name and first block for it. Throws, with
+// A node on another network than the one this wallet is set to is a problem too: the person's choice counts, not the node's.
+export const network = () => readNetwork(state.status, ownNetwork().id);
+// The network to sign for: the one this wallet is set to, with this wallet's name and first block for it. Throws, with
 // words for the person, when the node is on another network. The node never chooses what is signed.
-export const net = () => signingNetwork(state.vault, state.status, state.seen, state.info?.kind);
+export const net = () => signingNetwork(state.vault, state.status, state.seen, state.info?.kind, ownNetwork().id);
 // The network this copy was started on, before any node has answered: the desktop app's own (--network, or the one
 // chosen in Settings), the website's pick, else the one it starts on (the mainnet once open). Only an open network counts.
 export const ownNetwork = () => {
-  const n = NETWORKS[state.hello?.network || pickedNetwork() || startNetwork()];
+  const n = NETWORKS[pickedNetwork() || state.hello?.network || startNetwork()];
   return n?.genesis && !n.hidden ? n : NETWORKS[DEFAULT_NETWORK];
 };
-// The network a new wallet file is made for: the one the node is on, or this wallet's own while there is no answer.
+// The network a wallet is made or opened on: the one the node is on, or this wallet's own while there is no answer.
 export function homeNetwork() {
   const read = network();
   if (read.problem === 'none') return ownNetwork().name;
   if (read.problem) throw new Error(`${read.text} A wallet can’t be made or opened on it.`);
   return read.network.name;
 }
-// Why a wallet file from outside can't be opened here, or ''. A file without a network line is a testnet file.
-export const importProblem = file => fileProblem(file, network().network);
-export const faucetHere = () => hasFaucet(network().network, node.features);
+export const faucetHere = () => hasFaucet(here(), node.features);
 // The block explorer's page for `path` on this network, or '' when the network has none.
 export const explorerAt = path => { const at = network().network?.explorer; return at ? `${at}/${path}` : ''; };
 // Amounts show the number and the Nostra mark as the coin sign. The coin's unit is N, and the mark is read out as "N". On a test network a small tag says so.
@@ -102,25 +96,37 @@ export const NM = '<svg class="nm" viewBox="0 0 700 700" role="img" aria-label="
 // The network the page speaks about: the node's, when it is one this wallet works with; until then this wallet's own.
 export const here = () => { const read = network(); return read.network && !read.problem ? read.network : ownNetwork(); };
 
-// The network switch, Testnet | Mainnet: on the start screen and in Settings, the same on the web and the desktop.
+// The network switch, Mainnet | Testnet: on the start screen and in Settings, the same on the web and the desktop.
 // A network that isn't open yet stays in view, greyed out, with when it opens. A desktop app started on the rehearsal
-// shows it too. The web wallet switches at once (the choice is kept in this browser); the desktop app opens on the
-// chosen network the next time it starts.
+// shows it too. The web wallet switches at once, with the same wallet open; so does the desktop app since 1.0.1
+// (`live` in its hello). An older desktop app opens on the chosen network the next time it starts.
 export function netSwitch(id) {
-  const now = DESKTOP ? state.hello?.network : here().id;
-  const ids = ['testnet', 'mainnet', ...(DESKTOP && now === 'rehearsal' ? ['rehearsal'] : [])];
+  const now = DESKTOP ? pickedNetwork() || state.hello?.network : here().id;
+  const ids = ['mainnet', 'testnet', ...(DESKTOP && now === 'rehearsal' ? ['rehearsal'] : [])];
   const open = n => Boolean(n.genesis && !n.hidden) && (DESKTOP ? (state.hello?.networks ?? []).some(x => x.id === n.id) : Boolean(n.web));
   return `<div class="seg netswitch" id="${id}" role="group" aria-label="Network">${ids.map(i => NETWORKS[i]).map(n => open(n) || n.id === now
     ? `<button type="button" data-n="${n.id}" aria-pressed="${n.id === now}">${esc(n.label)}</button>`
     : `<button type="button" data-n="${n.id}" aria-pressed="false" disabled>${esc(n.label)}<small>opens next week</small></button>`).join('')}</div>`;
 }
 export async function pickNetwork(id) {
-  if (DESKTOP) {
+  if (DESKTOP && !state.hello?.live) {
     await host.chooseNetwork(id);
     return `Saved. Close the wallet and open it again: it opens on the ${(NETWORKS[id]?.label ?? id).toLowerCase()}.`;
   }
-  try { localStorage.setItem(PICKED, id); } catch { throw new Error('This browser can’t keep the choice.'); }
-  location.reload();
+  if (id === ownNetwork().id) return '';
+  if (state.paying) throw new Error('A payment is being signed or sent. Switch when it is done.');
+  if (host.miner) await host.miner.stop().catch(() => {});
+  if (state.paying) throw new Error('A payment is being signed or sent. Switch when it is done.');
+  // The desktop app keeps a node address per network: that network's settings first. Without them, no switch.
+  const settings = DESKTOP ? await host.settings(id) : null;
+  if (DESKTOP) await host.chooseNetwork(id); // the app opens on it next time, and starts its own node there if Settings says so
+  else try { keepPick(id); } catch { /* this browser keeps nothing: the switch holds for this visit */ }
+  // Same wallet, same address, same password. Everything the other network's node said is forgotten.
+  useNetwork(id);
+  if (settings) { state.settings = settings; if (settings.adapter) useAdapter(settings.adapter); }
+  Object.assign(state, { status: null, network: null, account: null, accountFor: '', miner: null, online: null, wrongNet: '' });
+  asking = null;
+  dispatchEvent(new Event('networkchange'));
   return '';
 }
 // Wires a switch made by netSwitch: a press on another open network picks it.
@@ -154,16 +160,48 @@ export { host, node };
 // One question per address at a time: a screen opening while the same answer is on its way waits for that one.
 // state.accountFor says whose answer state.account is, so a screen can show it at once and refresh after.
 let asking = null;
+// Coins the bridge pays in from the reserve arrive by the chain's own rule, with no payment, so the node's list never
+// shows them; only the balance rises. The bridge keeps the record of every lock it paid (bridge-api/credits, on the
+// explorer's host, which the web wallet already asks). Mainnet only. A row that doesn't read right is left out, and if
+// the record can't be read in time, History shows the payments alone.
+const HEX = /^[0-9a-f]{64}$/, TX = /^0x[0-9a-f]{64}$/i, HOLDER = /^0x[0-9a-f]{40}$/i, UNITS = /^\d{1,30}$/;
+const whole = v => Number.isSafeInteger(v) && v >= 0;
+const creditOk = (c, who) => c && typeof c === 'object' && String(c.to).toLowerCase() === who.toLowerCase() && whole(c.lock) && UNITS.test(String(c.nUnits))
+  && whole(c.paidAtBlock) && whole(c.paidAtTime) && (c.paidBy === 'reserve' || (c.paidBy === 'payer' && HEX.test(String(c.paymentId))))
+  && (c.robinhoodTx == null || TX.test(String(c.robinhoodTx))) && (c.holder == null || HOLDER.test(String(c.holder)));
+// The account never waits long for it: after the node's answer, at most 1.5 s more. A late or failed answer leaves the
+// last good one for this address in place, and a late one is kept for the next refresh.
+let creditsSeen = { who: '', list: [] };
+const creditsKnown = who => (creditsSeen.who === who ? creditsSeen.list : []);
+function bridgeCredits(who) {
+  const at = here().id === 'mainnet' ? here().explorer : '';
+  if (!at || typeof fetch !== 'function') return Promise.resolve([]);
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 15000);
+  return fetch(`${at}/bridge-api/credits/${encodeURIComponent(who)}`, { cache: 'no-store', credentials: 'omit', signal: stop.signal })
+    .then(r => (r.ok ? r.json() : null))
+    .then(j => {
+      if (!Array.isArray(j?.credits)) return creditsKnown(who);
+      const list = j.credits.filter(c => creditOk(c, who)).map(c => ({ lock: c.lock, nUnits: String(c.nUnits), paidBy: c.paidBy, paidAtBlock: c.paidAtBlock, paidAtTime: c.paidAtTime, paymentId: c.paidBy === 'payer' ? c.paymentId : null, holder: c.holder ?? null, robinhoodTx: c.robinhoodTx ?? null, lockMatches: c.lockMatches !== false }));
+      creditsSeen = { who, list };
+      return list;
+    })
+    .catch(() => creditsKnown(who))
+    .finally(() => clearTimeout(t));
+}
+const creditsSoon = (who, asked) => Promise.race([asked, new Promise(ok => setTimeout(() => ok(creditsKnown(who)), 1500))]);
 export async function loadAccount() {
   const who = me(); if (!who) return null;
   if (asking?.who === who) return asking.p;
   // The node lists an address's waiting payments only when it sent them. Payments coming in (like a faucet gift) are
   // found in the node's list of waiting payments and shown too, marked as waiting, until a block takes them.
   const coming = node.waiting ? node.waiting().catch(() => []) : Promise.resolve([]);
-  const p = Promise.all([node.account(who), coming]).then(([a, w]) => {
+  const asked = bridgeCredits(who);
+  const p = Promise.all([node.account(who), coming]).then(async ([a, w]) => {
+    const credits = await creditsSoon(who, asked);
     const known = new Set((a.payments ?? []).map(x => x.id));
     const extra = (Array.isArray(w) ? w : []).filter(x => x?.to === who && x.from !== who && x.kind !== 'keyChange' && !known.has(x.id)).map(x => ({ ...x, height: null, coming: true }));
     if (extra.length) a = { ...a, payments: [...extra, ...(a.payments ?? [])] };
+    a = { ...a, credits };
     if (me() === who) { state.account = a; state.accountFor = who; }
     return a;
   })
@@ -203,7 +241,7 @@ export function tryAgain(el, { title = '', text, again, label = 'Try again' }) {
 }
 export const loading = (text = 'Loading…') => `<p class="loading"><span class="spin"></span> ${text}</p>`;
 // The network's short name for the page. A network this version doesn't work with is not named.
-export const netName = () => { const read = network(); return read.problem === 'none' ? '' : read.network && !read.network.hidden ? read.network.label : 'Another network'; };
+export const netName = () => { const read = network(); return read.problem === 'none' ? '' : read.problem === 'other' ? 'Another network' : read.network && !read.network.hidden ? read.network.label : 'Another network'; };
 
 export const needs = (text = 'Needs chain support') => `<span class="tag need">${text}</span>`;
 export const dirIcon = out => `<span class="dir ${out ? 'out' : 'in'}">${icon(out ? 'out' : 'in')}</span>`;

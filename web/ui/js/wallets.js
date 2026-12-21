@@ -19,6 +19,7 @@ const tick = () => `<span class="ws-tick" aria-hidden="true">${icon('check')}</s
 // the balance the app already knows shows at once; the node's fresh answer replaces it
 // What the node last said for each address. A row shows it at once and is corrected as soon as the node answers again.
 const known = new Map(); // address -> { balance, coming } in units, as BigInt
+addEventListener('networkchange', () => known.clear()); // each network has balances of its own
 const sum = list => list.reduce((n, a) => n + (known.get(a)?.balance ?? 0n), 0n);
 const comingLine = units => (units > 0n ? `<small class="ws-in">+${coins(units, 4)} coming</small>` : '');
 const balText = addr => { const k = known.get(addr); return k ? `${amount(k.balance, 4)}${comingLine(k.coming)}` : '<span class="ws-wait"></span>'; };
@@ -187,7 +188,7 @@ async function onClick(e) {
     t.disabled = true; t.classList.add('busy'); if (say) { say.textContent = ''; say.className = 'say ws-say'; }
     try {
       const found = await accountActs.find(text => { if (sub?.isConnected) sub.textContent = text; });
-      findSaid = found.length ? { good: true, text: `Found ${found.join(', ')}. ${found.length > 1 ? 'They’re' : 'It’s'} on the list now.` } : { text: 'No other used accounts. Everything from your words is here.' };
+      findSaid = found.length ? { good: true, text: `Found ${found.join(', ')}. ${found.length > 1 ? 'They’re' : 'It’s'} on the list now.${found.missed}` } : { text: found.none + found.missed };
     } catch (err) { findSaid = { bad: true, text: err.message }; }
     if (d?.open && view === 'list') draw('list');
   }
@@ -211,7 +212,7 @@ async function onClick(e) {
     if (w && w.kind !== 'watch' && id !== state.wallets.current) { target = { id, then: 'remove' }; draw('pass', 1); }
     else close(() => accountActs.removeWallet(id));
   }
-  else if (ds.way) { const way = ds.way; close(() => { state.adding = true; state.addFrom = state.lastScreen || '#/overview'; go(`#/${way}`); }); }
+  else if (ds.way) { const way = ds.way; close(() => { state.adding = true; state.replacing = false; state.addFrom = state.lastScreen || '#/overview'; go(`#/${way}`); }); }
   else if (ds.settings !== undefined) close(() => go('#/settings'));
   else if (ds.logout !== undefined) close(() => accountActs.logout());
 }

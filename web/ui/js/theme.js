@@ -1,8 +1,8 @@
-// Follows this device's own light or dark setting until a theme is picked. A pick is kept in
-// this window's storage. (v2: a dark pick saved under the old key is not carried over.)
-const KEY = 'nostra-theme-v2';
+// Light until a theme is picked (17 Dec: white by default). A pick is kept in this window's storage.
+// (v3: picks saved under the older keys, 'system' included, are not carried over, so every wallet starts light.)
+const KEY = 'nostra-theme-v3';
 let picked = null; // this visit's pick, used only where storage is switched off
-const read = () => { if (picked) return picked; try { return localStorage.getItem(KEY) || 'system'; } catch { return 'system'; } };
+const read = () => { if (picked) return picked; try { return localStorage.getItem(KEY) || 'light'; } catch { return 'light'; } };
 
 export const themeChoice = read;
 export const effectiveTheme = () => {

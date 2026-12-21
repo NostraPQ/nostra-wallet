@@ -20,4 +20,5 @@ const run = async (mode, f) => {
 };
 export const idbGet = key => run('readonly', s => s.get(key)).then(v => v ?? null);
 export const idbSet = (key, value) => run('readwrite', s => s.put(value, key));
+export const idbKeys = () => run('readonly', s => s.getAllKeys()).then(k => k ?? []);
 export const idbDel = key => run('readwrite', s => s.delete(key));
