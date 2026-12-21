@@ -32,10 +32,10 @@ export const FLAT_REWARD = { first: REWARD, halving: 0, tail: 0n }; // the testn
 // pass, and the burn keeps the real total under 875 million.
 export const MAINNET_REWARD = { first: 500_000_000n * COIN / (2n * 2_102_400n), halving: 2_102_400, tail: 0n, burn: 25 };
 
-// The reserve, decided 8 December 2026: 500 million coins set aside in mainnet's first block for the one-way swap.
+// The reserve, decided 8 December 2026: 500 million coins set aside in mainnet's first block for the bridge's way in.
 // It is a number in the rules and nothing else. It has no address and no keys, so no payment can move it, and the
-// mining rewards never touch it. There is no rule that pays out of it. Such a rule can only come as a planned
-// upgrade at a set block height, after an outside review, and every node would have to take it.
+// mining rewards never touch it. From node release 1.1.0 one rule issues from it: the bridge, only for release batches
+// signed by 6 of the 8 bridge signers. That rule runs in the nodes; this wallet doesn't need it and doesn't hold it.
 export const MAINNET_RESERVE = 500_000_000n * COIN;
 export const reserveOf = network => network.reserve ?? 0n; // what a network set aside at its first block
 export const maxBlockSizeOf = network => network?.maxBlockSize ?? MAX_BLOCK_SIZE;
@@ -177,7 +177,7 @@ export const NETWORKS = {
 // Mainnet's reorganisation limit is 30 blocks (about 30 minutes), not the testnet's 6: with 60-second blocks, a split
 // of over 6 minutes (a seed restart, a big miner's internet dropping) would otherwise leave caught-up nodes apart for
 // good, as seen once during the rehearsal's r3 upgrade. Node policy, not a rule of blocks: not part of the genesis.
-// Payments still count as settled after MAINNET_SETTLED (100) blocks, well past it (founder, 11 Dec 2026).
+// Payments still count as settled after MAINNET_SETTLED (100) blocks, well past it.
 export const MAINNET_MAX_REORG = 30;
 export const mainnetLike = (title, name, startTime, { startWork = 2048n, ...extra } = {}) => {
   const made = network(title, name, 60, startWork, startTime, { port: 4200, api: 4210, reward: MAINNET_REWARD, pauseAlone: true, maxBlockSize: 4_000_000, difficultyBlocks: 60, longestWait: 20, reserve: MAINNET_RESERVE, easeFromNewest: true, maxBehind: MAX_AHEAD, settled: MAINNET_SETTLED, feePerKB: MAINNET_FEE_PER_KB, maxReorg: MAINNET_MAX_REORG, ...extra });
