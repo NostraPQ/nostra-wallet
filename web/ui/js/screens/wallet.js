@@ -7,11 +7,12 @@ import { signingFields } from '../../../core/node.js';
 import { spendable } from '../../../core/history.js';
 import { qrSvg } from '../../../core/qr.js';
 import { $, $$, copyBtn, download, esc, full, icon, kb, modal, nf, toast, when } from '../dom.js';
-import { ask } from '../keys.js';
+import { ask, isUnlocked } from '../keys.js';
 import { identicon } from '../scene.js';
 export { identicon };
 import { accountName, amount, cachedAccount, dirIcon, emptyState, explorerAt, faucetHere, go, finalHere, here, isWatch, loadAccount, loading, me, net, netChip, node, onTest, page, saveBook, saveLabels, seasonHere, state, tabs, testTag, NM, tryAgain } from '../state.js';
-import { DESKTOP } from '../host.js';
+import { DESKTOP, host } from '../host.js';
+import { checkEarlier, cleanSent, heightProblem, keepSigned, ownNode, proveCounter, sentEntry, settle } from '../../../core/trust.js';
 import { chartsTab, networkTab } from './portfolio.js';
 
 const SIG_BYTES = 3309 + 7856;
@@ -23,6 +24,25 @@ const whoIs = a => (ownAccount(a) ? `Your account ${ownAccount(a).name}` : nameF
 // An address typed or pasted in capitals is the same address: read it in lower case.
 const lower = a => (/^0x[0-9a-f]{64}$/i.test(a) ? a.toLowerCase() : a);
 const fromTag = () => (many() ? `<span class="acc-from">From <b>${esc(accountName())}</b></span>` : '');
+
+// --- What the wallet doesn't take on the node's word (core/trust.js) ---------------------------------------------------
+// The payments this wallet signed, kept until they are in a block. Every change reads the list again and runs under a lock,
+// so two tabs (or a check still running) never write over each other's payments.
+const sentLock = work => (globalThis.navigator?.locks ? navigator.locks.request('nostra-wallet-sent', work) : work());
+const keptSent = async () => cleanSent(await host.data('sent'));
+const keepSent = entry => sentLock(async () => host.saveData('sent', keepSigned(await keptSent(), entry)));
+const settleSent = fate => sentLock(async () => host.saveData('sent', settle(await keptSent(), fate)));
+// The key worker's side of the checks: both signatures checked here, and whether keys the node gave are this wallet's own.
+const checker = acct => ({
+  verify: (hex, keys) => ask('verify', { hex, network: net(), keys }),
+  ownKeys: view => ask('ownKeys', { lattice: view.lattice.key, hash: view.hash.key, upTo: Number(acct.generation ?? 0) }),
+});
+// A node on another computer must prove the account's next payment number (core/trust.js proveCounter). A node on this
+// computer is the person's own.
+async function proveIt(at, acct, anchor) {
+  if (ownNode(DESKTOP ? state.settings?.node : at.base)) return;
+  await proveCounter({ account: acct, address: me(), node: at, anchor, ...checker(acct) });
+}
 
 // The two signatures as two engraved seals. A seal's rim is microprint, as on a banknote: before signing it repeats
 // the scheme's name; once signed it is the signature's own first bytes. The centre carries its numeral, I or II.
@@ -43,68 +63,104 @@ export function seal(i, sig = null, mode = 'idle') { // mode: idle (not signed y
     <figcaption><b>${name}</b><span>${math}. ${line}</span><span class="said">${said} <span class="sub">${st === 'idle' ? 'About ' : ''}${size}</span></span></figcaption></figure>`;
 }
 const seals = (view, mode) => `<div class="seals">${seal(0, view?.lattice, mode)}${seal(1, view?.hash, mode)}</div>`;
+// Bridge payouts on the way in (state.js: bridgeCredits), mainnet only. The reserve pays by the chain's own rule, with
+// no payment, so those get rows of their own. A payout made as an ordinary payment is in the list already: it is only
+// named as the bridge's there, never shown twice. A row opens the lock on Robinhood Chain; the bridge is a link away.
+const BRIDGE_APP = 'https://bridge.nostra.sh/';
+const rhTx = tx => `https://robinhoodchain.blockscout.com/tx/${tx}`;
+export const creditsOf = a => (here().id === 'mainnet' && Array.isArray(a?.credits) ? a.credits : []);
+const reserveOf = a => creditsOf(a).filter(c => c.paidBy === 'reserve');
+const paidOf = a => new Map(creditsOf(a).filter(c => c.paidBy === 'payer').map(c => [c.paymentId, c]));
+const creditGo = c => (c.robinhoodTx ? rhTx(c.robinhoodTx) : BRIDGE_APP);
+// "Lock 4" links to the lock's transaction on Robinhood Chain (plain text when the record has none).
+const lockLink = c => (c.robinhoodTx ? `<a href="${esc(rhTx(c.robinhoodTx))}" target="_blank" rel="noopener" title="Lock ${c.lock} on Robinhood Chain">Lock ${nf(c.lock)}</a>` : `Lock ${nf(c.lock)}`);
+const bridgeLink = `<a href="${BRIDGE_APP}" target="_blank" rel="noopener" title="Open the bridge">Bridge</a>`;
+const NO_LOCK = '<span class="tag need" title="The coins arrived, but the bridge’s record of this payout doesn’t match a lock in the vault">Lock not matched</span>';
 const noPayments = () => emptyState({ title: 'No payments yet', text: `${faucetHere() ? 'Get testnet N from the faucet, or share your address.' : 'Share your address to receive coins.'} Blocks mined to this address show here too.`, action: '<a class="btn sm" href="#/receive">Show my address</a>' });
 
 // A short list for the overview: payments and blocks this address mined, newest first.
 // Each row carries its own name for screen readers: what it was, who with and how much.
 // How many blocks hold a payment: its own block counted, 0 while it waits for one.
 const confOf = p => (p?.height ? Math.max(1, Number(state.status?.height ?? p.height) - p.height + 1) : 0);
-export function feedList(list, n = 6, mined = []) {
-  if (!list.length && !mined.length) return noPayments();
-  const rows = [...list.map(p => ({ p, t: p.time ?? Infinity })), ...mined.map(b => ({ b, t: b.time ?? 0 }))].sort((x, y) => y.t - x.t).slice(0, n);
-  return `<ul class="list">${rows.map(({ p, b }) => {
+export function feedList(list, n = 6, mined = [], credits = []) {
+  const reserve = credits.filter(c => c.paidBy === 'reserve'), paid = new Map(credits.filter(c => c.paidBy === 'payer').map(c => [c.paymentId, c]));
+  if (!list.length && !mined.length && !reserve.length) return noPayments();
+  const rows = [...list.map(p => ({ p, t: p.time ?? Infinity })), ...mined.map(b => ({ b, t: b.time ?? 0 })), ...reserve.map(c => ({ c, t: c.paidAtTime }))].sort((x, y) => y.t - x.t).slice(0, n);
+  return `<ul class="list">${rows.map(({ p, b, c }) => {
+    if (c) return `<li><a href="${esc(creditGo(c))}" target="_blank" rel="noopener" aria-label="${esc(`Received from the bridge, lock ${c.lock}, block ${nf(c.paidAtBlock)}, plus ${coins(c.nUnits, 4)} N. Opens ${c.robinhoodTx ? 'the lock on Robinhood Chain' : 'the bridge'} in a new tab`)}">${dirIcon(false)}<span class="t"><b>From the bridge</b><span class="wt"><span class="w">Lock ${nf(c.lock)}</span><span class="tm"> · ${when(c.paidAtTime)}</span></span></span><span class="a amt-in">+${coins(c.nUnits, 4)}${NM}</span></a></li>`;
     if (b) return `<li><a href="#/tx/${esc(b.id)}" aria-label="Block reward #${nf(b.height)}, mined, plus ${coins(b.reward, 4)} N. Open it"><span class="dir mined">${icon('pick')}</span><span class="t"><b>Block reward #${nf(b.height)}</b><span>Mined · ${when(b.time)}</span></span><span class="a amt-in">+${coins(b.reward, 4)}${NM}</span></a></li>`;
     const out = p.from === me(), self = out && p.to === me(), other = out ? p.to : p.from;
-    const who = self ? 'This account' : whoIs(other), label = state.labels[p.id], what = label || (self ? 'To yourself' : out ? 'Sent' : 'Received');
-    const sayRow = `${what}${self ? '' : `, ${out ? 'to' : 'from'} ${who || cut(other, 6, 4)}`}, ${self ? '' : out ? 'minus ' : 'plus '}${coins(p.amount, 4)} N${p.height ? (confOf(p) < finalHere() ? `, ${confOf(p)} of ${finalHere()} confirmations` : '') : ', waiting'}. Open it`;
-    return `<li><a href="#/tx/${esc(p.id)}" aria-label="${esc(sayRow)}">${dirIcon(out)}<span class="t"><b>${label ? esc(label) : self ? 'To yourself' : out ? 'Sent' : 'Received'}</b><span class="wt"><span class="w${who ? '' : ' mono'}">${esc(who || cut(other, 6, 4))}</span><span class="tm"> · ${p.time ? when(p.time) : 'waiting'}</span></span></span><span class="a ${out ? '' : 'amt-in'}">${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}${p.height ? (confOf(p) < finalHere() ? `<small>${confOf(p)} of ${finalHere()}</small>` : '') : '<small>Waiting</small>'}</span></a></li>`;
+    const br = out ? null : paid.get(p.id);
+    const who = self ? 'This account' : br ? `Lock ${nf(br.lock)}` : whoIs(other), label = state.labels[p.id], what = label || (self ? 'To yourself' : out ? 'Sent' : br ? 'From the bridge' : 'Received');
+    const sayRow = `${what}${self ? '' : br ? `, lock ${br.lock}` : `, ${out ? 'to' : 'from'} ${who || cut(other, 6, 4)}`}, ${self ? '' : out ? 'minus ' : 'plus '}${coins(p.amount, 4)} N${p.height ? (confOf(p) < finalHere() ? `, ${confOf(p)} of ${finalHere()} confirmations` : '') : ', waiting'}. Open it`;
+    return `<li><a href="#/tx/${esc(p.id)}" aria-label="${esc(sayRow)}">${dirIcon(out)}<span class="t"><b>${label ? esc(label) : self ? 'To yourself' : out ? 'Sent' : br ? 'From the bridge' : 'Received'}</b><span class="wt"><span class="w${who ? '' : ' mono'}">${esc(who || cut(other, 6, 4))}</span><span class="tm"> · ${p.time ? when(p.time) : 'waiting'}</span></span></span><span class="a ${out ? '' : 'amt-in'}">${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}${p.height ? (confOf(p) < finalHere() ? `<small>${confOf(p)} of ${finalHere()}</small>` : '') : '<small>Waiting</small>'}</span></a></li>`;
   }).join('')}</ul>`;
 }
 
-// Both signatures of every incoming payment are checked on this device, once, and marked in the list.
-const checked = new Map(); // payment id → 'ok' | 'bad' | 'checking' | 'none' | 'retry'
+// Both signatures of every payment in the list are checked on this device, once, and marked in the list.
+const checked = new Map(); // payment id → 'checked' | 'checking' | 'none' | 'retry'
+// What a check found, per payment id: the details read from its own signed bytes (`view`), and `own` when the keys are
+// this wallet's own (asked of the key worker). The mark is worked out again from it each time a row is drawn, against the
+// row the node lists now: a node that changes an amount, a party or a fee after the check gets "Doesn't check out"
+// (report W-05, 20 Dec).
+const views = new Map();
 const tries = new Map(); // payment id → failed tries; after a few, it is left for the payment page
-let checking = false;
-// What a check proves: both signatures were made by the sender's keys, for exactly the payment listed. The keys
-// must be tied to the sender's address (carried in the payment, or the address's own first keys); after a key
-// change the chain's keys can't be tied to the address here, so the node's word is taken for those.
+let checking = null; // the node whose list is being checked now
+// After a switch the old list is left as it is: its open checks are forgotten, and start again when its network is back.
+addEventListener('networkchange', () => { for (const [id, v] of checked) if (v === 'checking') checked.delete(id); });
+// What a check proves: both signatures were made by the sender's keys, for exactly the payment listed. The keys must be
+// tied to the sender's address: carried in the payment, or the address's own first keys. After a key change the keys come
+// from the node, and nothing here ties them to the address yet: the signatures may check out with them, but that proves
+// nothing about the sender (`unproven`), so it is never called "both" (Sugeng's C1 and report W-04, 20 Dec). Only for this
+// wallet's own payments can such keys be proved: the key worker knows its own keys of every generation (`own`).
 // The signed sender, recipient, amount and fee must be the ones the node listed. Anything else is a failure.
-export function verdict(v, p) {
+export function verdict(v, p, own = false) {
   const sigs = Boolean(v.lattice?.valid && v.hash?.valid);
-  const keysOk = v.keysFrom === 'payment' || v.keysFrom === 'address' || (v.keysFrom === 'node' && Number(p.generation) > 0);
+  const keysOk = v.keysFrom === 'payment' || v.keysFrom === 'address' || (v.keysFrom === 'node' && own);
   const differs = [['from', 'Sender'], ['to', 'Recipient'], ['amount', 'Amount'], ['fee', 'Fee']].filter(([k]) => String(v[k]) !== String(p[k])).map(([, t]) => t);
   const same = v.id === p.id && !differs.length;
-  return { ok: sigs && keysOk && same, sigs, keysOk, same, differs };
+  const unproven = sigs && same && !keysOk && v.keysFrom === 'node' && Number(p.generation) > 0;
+  return { ok: sigs && keysOk && same, unproven, sigs, keysOk, same, differs };
 }
+const markOf = p => { const e = views.get(p.id); if (!e) return checked.get(p.id); const r = verdict(e.view, p, e.own); return r.ok ? 'ok' : r.unproven ? 'node' : 'bad'; };
 const sigMark = p => {
-  if (p.from === me()) return '<span class="sub" title="Signed by this wallet">Yours</span>';
-  const v = checked.get(p.id);
-  if (v === 'ok') return '<span class="tag ok" title="Both signatures check out: the sender’s keys signed exactly this payment">✓✓ Both</span>';
+  if (p.kind === 'keyChange') return '<span class="sub" title="A key change: every node checks its signatures. Open it for details.">—</span>';
+  const v = markOf(p);
+  if (v === 'ok') return `<span class="tag ok" title="Both signatures check out: ${p.from === me() ? 'this account’s' : 'the sender’s'} keys signed exactly this payment">✓✓ Both</span>`;
+  if (v === 'node') return '<span class="tag wait" title="The sender changed keys. The signatures check out with keys the node named, which this device can’t tie to the sender’s address yet.">Node’s keys</span>';
   if (v === 'bad') return '<span class="tag need" title="Open the payment to see what doesn’t match">Doesn’t check out</span>';
   if (v === 'none') return '<span class="sub">—</span>';
   if (v === 'retry') return '<span class="sub" title="Couldn’t check this yet. Open the payment to check it.">—</span>';
   return '<span class="sub"><span class="spin"></span></span>';
 };
+// This account's own payment after a key change: the keys the node gave are proved if the key worker knows them as its own
+// (only while the wallet is unlocked; locked, the row says "Node's keys" until it is checked again).
+async function ownView(v, p) {
+  if (v.keysFrom !== 'node' || p.from !== me() || v.from !== me() || isWatch() || !isUnlocked()) return false;
+  return ask('ownKeys', { lattice: v.lattice.key, hash: v.hash.key, upTo: Number(state.account?.generation ?? p.generation ?? 0) }).then(Boolean, () => false);
+}
 async function checkIncoming(list) {
-  if (checking || !node.features.signedPayments) { if (!node.features.signedPayments) list.forEach(p => checked.set(p.id, 'none')); return; }
-  checking = true;
+  if (checking === node || !node.features.signedPayments) { if (!node.features.signedPayments) list.forEach(p => checked.set(p.id, 'none')); return; }
+  const at = checking = node;
   let failed = 0;
   try {
     for (const p of list) {
-      if (p.from === me() || (checked.has(p.id) && checked.get(p.id) !== 'retry')) continue;
+      if (p.kind === 'keyChange' || (checked.has(p.id) && checked.get(p.id) !== 'retry')) continue;
       if ((tries.get(p.id) ?? 0) >= 3) continue;
       checked.set(p.id, 'checking');
       try {
-        const s = await node.signed(p.id), v = await ask('verify', { hex: s.payment, network: net(), keys: s.keys });
-        checked.set(p.id, verdict(v, p).ok ? 'ok' : 'bad'); failed = 0;
+        const s = await at.signed(p.id), v = await ask('verify', { hex: s.payment, network: net(), keys: s.keys });
+        if (at !== node) return;
+        views.set(p.id, { view: v, own: await ownView(v, p) }); checked.set(p.id, 'checked'); failed = 0;
       } catch {
+        if (at !== node) return;
         // the node or the worker had a problem with this one: mark it and go on with the rest; tried again later
         tries.set(p.id, (tries.get(p.id) ?? 0) + 1); checked.set(p.id, 'retry'); failed++;
       }
       const cell = document.querySelector(`[data-sig="${CSS.escape(p.id)}"]`); if (cell) cell.innerHTML = sigMark(p);
       if (failed >= 3) break; // three in a row: the node seems to be away, so stop asking until the next refresh
     }
-  } finally { checking = false; }
+  } finally { if (checking === at) checking = null; }
 }
 
 // The full table for History: payments and the blocks this address mined, newest first, in one ledger.
@@ -118,10 +174,19 @@ function minedRow(b) {
     <td class="c-st">${status}</td><td class="c-sig"><span class="sub" title="Mining rewards are made by the block itself, so they carry no signatures">—</span></td>
     <td class="c-time">${b.time ? when(b.time) : '—'}</td><td class="c-fee r">—</td><td class="c-amt r amt-in"><b>+${coins(b.reward, 4)}${NM}</b></td></tr>`;
 }
-function payRow(p) {
+// A payout of the bridge's reserve: no payment and no signatures, so the row opens the lock on Robinhood Chain.
+function creditRow(c) {
+  const conf = confOf({ height: c.paidAtBlock }), F = finalHere();
+  return `<tr data-ext="${esc(creditGo(c))}" tabindex="0"><td class="c-who"><span class="hx-who">${dirIcon(false)}<span class="hx-t"><b title="Received from the bridge">From the bridge</b><span>${lockLink(c)} · block ${nf(c.paidAtBlock)} · ${bridgeLink}</span></span></span></td>
+    <td class="c-st">${conf < F ? `<span class="hx-st wait" title="In block ${nf(c.paidAtBlock)}. Final at ${F} confirmations.">${conf} of ${F} confirmations</span>` : `<span class="hx-st ok">In block ${nf(c.paidAtBlock)}</span>`}${c.lockMatches ? '' : ` ${NO_LOCK}`}</td>
+    <td class="c-sig"><span class="sub" title="The bridge reserve pays by the chain’s own rule, so there is no payment to sign">—</span></td>
+    <td class="c-time">${when(c.paidAtTime)}</td><td class="c-fee r">—</td><td class="c-amt r amt-in"><b>+${coins(c.nUnits, 4)}${NM}</b></td></tr>`;
+}
+function payRow(p, br = null) {
   const out = p.from === me(), self = out && p.to === me(), other = out ? p.to : p.from, who = self ? 'This account' : whoIs(other), label = state.labels[p.id];
-  const kind = self ? 'To yourself' : out ? 'Sent' : 'Received';
-  return `<tr data-go="#/tx/${esc(p.id)}" tabindex="0"><td class="c-who"><span class="hx-who">${dirIcon(out)}<span class="hx-t"><b>${label ? esc(label) : kind}</b><span>${label ? `${kind} · ` : ''}${who ? esc(who) : `<span class="mono">${esc(cut(other, 10, 6))}</span>`}</span></span></span></td>
+  const kind = self ? 'To yourself' : out ? 'Sent' : br ? 'From the bridge' : 'Received';
+  const whom = br ? `${lockLink(br)} · ${bridgeLink}` : who ? esc(who) : `<span class="mono">${esc(cut(other, 10, 6))}</span>`;
+  return `<tr data-go="#/tx/${esc(p.id)}" tabindex="0"><td class="c-who"><span class="hx-who">${dirIcon(out)}<span class="hx-t"><b>${label ? esc(label) : kind}</b><span>${label ? `${kind} · ` : ''}${whom}</span></span></span></td>
     <td class="c-st">${p.height ? (confOf(p) < finalHere() ? `<span class="hx-st wait" title="In block ${nf(p.height)}. Final at ${finalHere()} confirmations.">${confOf(p)} of ${finalHere()} confirmations</span>` : `<span class="hx-st ok">In block ${nf(p.height)}</span>`) : '<span class="hx-st wait">Waiting for a block</span>'}</td><td class="c-sig" data-sig="${esc(p.id)}">${sigMark(p)}</td>
     <td class="c-time">${p.time ? when(p.time) : 'Not yet'}</td><td class="c-fee r">${out ? `${coins(p.fee, 4)}${NM}` : '—'}</td>
     <td class="c-amt r ${out ? '' : 'amt-in'}"><b>${self ? '' : out ? '−' : '+'}${coins(p.amount, 4)}${NM}</b></td></tr>`;
@@ -135,7 +200,7 @@ function table(rows, total, { kind = 'all', text = '' } = {}) {
     if (!text.trim() && NONE[kind]) return emptyState({ title: NONE[kind][0], text: NONE[kind][1], action: back });
     return emptyState({ title: 'Nothing matches', text: `Nothing ${kind === 'all' ? 'in your history' : 'under this filter'} matches “${esc(text.trim())}”.`, action: back });
   }
-  return `<table class="hx-table"><thead><tr><th class="c-who">Payment</th><th class="c-st">Status</th><th class="c-sig">Signatures</th><th class="c-time">Time</th><th class="c-fee r">Fee</th><th class="c-amt r">Amount</th></tr></thead><tbody>${rows.map(r => (r.b ? minedRow(r.b) : payRow(r.p))).join('')}</tbody></table>`;
+  return `<table class="hx-table"><thead><tr><th class="c-who">Payment</th><th class="c-st">Status</th><th class="c-sig">Signatures</th><th class="c-time">Time</th><th class="c-fee r">Fee</th><th class="c-amt r">Amount</th></tr></thead><tbody>${rows.map(r => (r.b ? minedRow(r.b) : r.c ? creditRow(r.c) : payRow(r.p, r.br))).join('')}</tbody></table>`;
 }
 const openRow = (tr, e) => {
   if (tr.dataset.go) location.hash = tr.dataset.go;
@@ -157,6 +222,9 @@ function recipientNote(to, { full = false } = {}) {
   if (c.kind === 'lookalike') return `<div class="note bad-note"><div><b>Careful: this is not “${esc(c.contact.name)}”</b>It looks like the saved address but ${c.differs} character${c.differs > 1 ? 's differ' : ' differs'}. Someone may have made a look-alike address to catch payments.${full ? ' Compare every group below with the saved address before going on.' : ''}</div></div>`;
   return `<div class="note warn"><div><b>New address</b>It isn’t in your address book. A wrong character in an address isn’t caught for you, so compare it group by group.</div></div>`;
 }
+
+const wrongNet = link => Boolean(link.network && link.network !== here().id);
+const networkOf = link => (link.network === 'testnet' ? 'testnet' : 'mainnet');
 
 // SEND: the form, then one confirm screen (full address, fee, total, warnings), then both signatures, then send.
 export function send(tab = 'pay') {
@@ -192,21 +260,31 @@ export function send(tab = 'pay') {
 
   const dialog = (to, v, fe) => {
     let signed = null;
-    const c = checkRecipient(state.book, to), risky = c.kind === 'lookalike';
-    const details = `<p class="flabel">To${c.kind === 'saved' ? ` · ${esc(c.contact.name)}` : ''}</p>${fullAddress(to)}
-      <dl class="kv mt">${many() ? `<div><dt>From</dt><dd>${esc(accountName())} <span class="sub mono">${esc(cut(me(), 6, 4))}</span></dd></div>` : ''}<div><dt>Network</dt><dd>${netChip()} <span class="sub">${onTest() ? 'Its N has no value.' : 'Real N.'}</span></dd></div><div><dt>They get</dt><dd>${amount(v)}</dd></div><div><dt>Fee</dt><dd>${amount(fe)} <span class="sub">${speedPick === 'fast' ? 'fast' : 'normal'}</span></dd></div><div class="tot"><dt>Total</dt><dd><b>${amount(v + fe)}</b></dd></div>${note ? `<div><dt>Note</dt><dd>${esc(note)} <span class="sub">(kept on this device as the payment’s label)</span></dd></div>` : ''}</dl>`;
+    // The payment belongs to the network shown here. Its name goes to the key worker with the payment, and the same node is
+    // asked from the first question to the last; if the wallet is on another network by then, nothing is signed.
+    const shown = here(), at = node;
+    const hold = on => { d.busy = on; state.paying = on; };
+    // The counter (this account's payment number) and last block this payment gets: the node's word, checked when it is
+    // signed (core/trust.js). A last block from a height the clock can't explain isn't shown.
+    let shownNext = state.account?.nextNonce ?? null, anchor = null;
+    const lastBlock = () => { const h = Number(state.status?.height ?? 0); return heightProblem(shown, h) ? 0 : h + Math.ceil(86_400 / (shown.blockSeconds || 60)); };
+    const counterRow = () => `<div id="ctr"><dt>Payment number</dt><dd>${shownNext == null ? '<span class="sub">…</span>' : `<span class="num">${esc(String(shownNext))}</span> <span class="sub">this account’s next one</span>`}${lastBlock() ? `<br><span class="sub">Valid until about block ${nf(lastBlock())}, a day from now</span>` : ''}</dd></div>`;
+    const where = `<div class="paynet${onTest() ? '' : ' real'}"><b>${esc(shown.label)}</b><span>${onTest() ? 'Test coins, with no value.' : 'Real coins. A payment can’t be undone.'}</span></div>`;
+    const c = checkRecipient(state.book, to), lookalike = c.kind === 'lookalike';
+    const details = `${where}<p class="flabel mt">To${c.kind === 'saved' ? ` · ${esc(c.contact.name)}` : ''}</p>${fullAddress(to)}
+      <dl class="kv mt">${many() ? `<div><dt>From</dt><dd>${esc(accountName())} <span class="sub mono">${esc(cut(me(), 6, 4))}</span></dd></div>` : ''}<div><dt>They get</dt><dd>${amount(v)}</dd></div><div><dt>Fee</dt><dd>${amount(fe)} <span class="sub">${speedPick === 'fast' ? 'fast' : 'normal'}</span></dd></div><div class="tot"><dt>Total</dt><dd><b>${amount(v + fe)}</b></dd></div>${counterRow()}${note ? `<div><dt>Note</dt><dd>${esc(note)} <span class="sub">(kept on this device as the payment’s label)</span></dd></div>` : ''}</dl>`;
     const d = modal({
       title: 'Check and confirm',
-      body: `${details}<div class="mt">${recipientNote(to, { full: true })}</div><div id="fresh"></div>
-        <label class="check mt"><input type="checkbox" id="checked"> I compared the address, group by group${risky ? ', and I’m sure it’s the right one' : ''}.</label>
+      body: `${details}<div class="mt">${recipientNote(to, { full: true })}</div><div id="fresh"></div><div id="earlier"></div>
+        <label class="check mt"><input type="checkbox" id="checked"> I compared the address, group by group${lookalike ? ', and I’m sure it’s the right one' : ''}.</label>
         <p class="hint" style="margin-top:12px">Your keys sign twice: ML-DSA-65 (lattice maths) and SLH-DSA-SHA2-128s (hash maths), about ${kb(SIG_BYTES)} together. Payments can’t be undone.</p>`,
       foot: `<p class="say" role="status"></p><button class="btn" type="button" data-no>Cancel</button><button class="btn main" type="button" data-sign disabled>${icon('key')} Sign with both keys</button>`,
     });
     // An address the chain has never seen (no payments, no keys, no coins, no blocks) is often a typo. Say so calmly,
     // and ask for one more tick before signing. If the node can't be asked, nothing is held up.
-    let freshOk = true;
-    const gate = () => { const b = d.foot.querySelector('[data-sign]'), c = d.el.querySelector('#checked'); if (b && c) b.disabled = !(c.checked && freshOk); };
-    const fresh = (ownAccount(to) ? Promise.resolve(null) : node.account(to)).then(a => {
+    let freshOk = true, earlierOk = false;
+    const gate = () => { const b = d.foot.querySelector('[data-sign]'), c = d.el.querySelector('#checked'); if (b && c) b.disabled = !(c.checked && freshOk && earlierOk); };
+    const fresh = (ownAccount(to) ? Promise.resolve(null) : at.account(to)).then(a => {
       if (!a) return;
       const unused = !Number(a?.count ?? 0) && !a?.keysStored && !Number(a?.generation ?? 0) && BigInt(a?.balance ?? 0) === 0n && !Number(a?.mined?.count ?? 0) && !(a?.payments?.length);
       const box = d.el.querySelector('#fresh');
@@ -217,50 +295,101 @@ export function send(tab = 'pay') {
       box.querySelector('#freshok').onchange = e => { freshOk = e.target.checked; gate(); };
       gate();
     }).catch(() => {});
+    // Earlier payments of this account (core/trust.js checkEarlier). Those the node has are shown, on their way. One it doesn't
+    // have may still go in: with this payment's counter only one of the two can, with another both could, so the person
+    // decides, knowing that. "Send that payment again" sends the same bytes; it never unlocks a new payment. If this can't be
+    // checked, nothing is signed.
+    const earlier = (async () => {
+      const acct = await at.account(me());
+      const r = await checkEarlier({ kept: await keptSent(), network: shown.name, address: me(), account: acct, node: at, ...checker(acct) });
+      if (r.done.length || r.anchors.length || r.unmark.length) settleSent(r).catch(() => {});
+      shownNext = acct.nextNonce; anchor = r.anchor;
+      const row = d.el.querySelector('#ctr'), box = d.el.querySelector('#earlier'); if (row) row.outerHTML = counterRow();
+      if (!box) return;
+      const to6 = x => `<span class="mono">${esc(cut(x, 6, 4))}</span>`, one = p => `${amount(BigInt(p.amount))} to ${to6(p.to)}, payment number ${esc(p.nonce)}`;
+      if (r.landed.length) box.insertAdjacentHTML('beforeend', `<p class="hint mt">Already paid, in a block: ${r.landed.map(one).join('; ')}.</p>`);
+      if (r.waiting.length) box.insertAdjacentHTML('beforeend', `<p class="hint mt">Still on its way: ${r.waiting.map(one).join('; ')}. This new payment comes after it.</p>`);
+      if (r.replaced.length) box.insertAdjacentHTML('beforeend', `<p class="hint mt">This takes the place of your earlier payment of ${one(r.replaced[0])}, which the node doesn’t have: the same number, so only one of the two can go in.</p>`);
+      if (r.risky.length) {
+        box.insertAdjacentHTML('beforeend', `<div class="note warn mt" role="alert"><div><b>An earlier payment may still go in</b>${r.risky.map(p => `<p>${one(p)}, signed ${when(p.at)}. ${p.why === 'odd' ? 'What the node says about it doesn’t add up' : 'It isn’t in a block, and the node doesn’t have it'}, so it may still go in. If you make a new payment, both may be paid.</p><div class="row gap"><button class="btn sm" type="button" data-resend="${esc(p.id)}">Send that payment again</button></div>`).join('')}<p class="say" id="resay" role="status"></p></div></div>
+          <label class="check mt" id="anyway"><input type="checkbox"> Send a new payment anyway. I know both may be paid.</label>`);
+        box.querySelector('#anyway input').onchange = e => { earlierOk = e.target.checked; gate(); };
+        // The same signed bytes again: they can only go in once. Counted as sent only when the node names this very payment.
+        // Afterwards the dialog closes: a new payment is a new decision, made after a look at History.
+        for (const b of box.querySelectorAll('[data-resend]')) b.onclick = async () => {
+          const p = r.risky.find(x => x.id === b.dataset.resend), said = box.querySelector('#resay');
+          b.disabled = true;
+          try {
+            const answer = await at.submit(p.hex).catch(async e => { if ((await at.payment(p.id).catch(() => null))?.id === p.id) return { id: p.id }; throw e; });
+            if (answer?.id !== p.id) throw new Error('The node’s answer wasn’t about this payment. Look in History before you send anything new.');
+            d.close(); toast('Sent again. It can only go in once. Look in History before you make a new payment.', 'good');
+          } catch (e) {
+            said.textContent = /counter should be/i.test(e?.message ?? '') ? 'The node can’t take it yet: it waits for an earlier payment number. Look in History before you make a new payment.' : e.message;
+            said.className = 'say bad'; b.disabled = false;
+          }
+        };
+      } else earlierOk = true;
+      gate();
+    })().catch(() => {
+      const box = d.el.querySelector('#earlier');
+      if (box) box.innerHTML = '<p class="say bad mt">This wallet couldn’t check its earlier payments, so nothing can be signed now. Close this and try again in a moment.</p>';
+    });
     d.el.querySelector('#checked').onchange = gate;
     const say = (t, bad) => { const s = d.foot.querySelector('.say'); if (s) { s.textContent = t; s.className = bad ? 'say bad' : 'say'; } };
     d.foot.querySelector('[data-no]').onclick = () => d.close();
 
     const steps = (view, failed) => seals(view, failed ? 'fail' : 'busy');
     const toName = ownAccount(to) ? `Your account ${ownAccount(to).name}` : c.kind === 'saved' ? c.contact.name : '';
-    const short = `<dl class="kv"><div><dt>To</dt><dd class="mono">${esc(toName ? `${toName}, ${cut(to, 10, 8)}` : cut(to, 10, 8))}</dd></div><div class="tot"><dt>Total</dt><dd><b>${amount(v + fe)}</b></dd></div></dl>`;
+    const short = `${where}<dl class="kv mt"><div><dt>To</dt><dd class="mono">${esc(toName ? `${toName}, ${cut(to, 10, 8)}` : cut(to, 10, 8))}</dd></div><div class="tot"><dt>Total</dt><dd><b>${amount(v + fe)}</b></dd></div></dl>`;
 
     d.foot.querySelector('[data-sign]').onclick = async function sign() {
-      await fresh; if (!freshOk) return gate(); // the never-used note just appeared: it needs its tick first
-      d.busy = true; d.title('Signing with both keys');
+      // The checks below answer only on this network: a switch meanwhile ends the wait (the screen it was for is gone).
+      const switched = new Promise(done => addEventListener('networkchange', done, { once: true }));
+      const moved = () => at !== node && (say('The network changed. Nothing was signed. Close this and review the payment again.', true), true);
+      await Promise.race([fresh, switched]); if (moved()) return;
+      if (!freshOk) return gate(); // the never-used note just appeared: it needs its tick first
+      await Promise.race([earlier, switched]); if (moved()) return;
+      if (!earlierOk) return gate(); // an earlier payment may still go in: it needs its answer first
+      hold(true); d.title('Signing with both keys');
       d.set(`${short}<div class="mt">${steps(null)}</div>`, '<p class="say" role="status">Keep this open. The hash signature takes a moment.</p><button class="btn main" type="button" disabled><span class="spin"></span> Signing…</button>');
       try {
-        // The wallet file's own network, with this wallet's name and first block for it. A node on another network,
-        // or a file made for another one, stops here: nothing is signed.
+        // The network this wallet is set to, with this wallet's name and first block for it. A node on another network stops
+        // here, and so does a switch since the payment was confirmed: nothing is signed.
         const on = net();
+        if (on.name !== shown.name || at !== node) throw Object.assign(new Error('The network changed. Nothing was signed. Close this and review the payment again.'), { final: true });
         // The account as the chain has it now picks the form: once the chain keeps this account's keys, the payment
         // names the address and leaves the keys out (the short form), which is what the fee was priced for.
-        const acct = await node.account(me()), fields = signingFields(acct, me());
+        const acct = await at.account(me()), fields = signingFields(acct, me());
         if (fe < feeFor(paymentSize(acct), perKB())) throw Object.assign(new Error('The fee for this payment changed. Nothing was signed. Close this and review it again.'), { final: true });
-        signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: on, height: Number(state.status?.height ?? 0), generation: Number(acct?.generation ?? 0), signer: me() });
+        if (String(acct.nextNonce) !== String(shownNext)) throw Object.assign(new Error('This account’s payment number changed. Nothing was signed. Close this and review the payment again.'), { final: true });
+        await proveIt(at, acct, anchor);
+        signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: on, height: Number(state.status?.height ?? 0), generation: Number(acct?.generation ?? 0), signer: me(), confirmed: shown.name });
       } catch (e) {
-        d.busy = false; d.set(`${short}<div class="mt">${steps(null, true)}</div>`, `<p class="say bad">${esc(e.message)}</p><button class="btn" type="button" data-no>Close</button>${e.final ? '' : '<button class="btn main" type="button" data-again>Try again</button>'}`);
+        hold(false); d.set(`${short}<div class="mt">${steps(null, true)}</div>`, `<p class="say bad">${esc(e.message)}</p><button class="btn" type="button" data-no>Close</button>${e.final ? '' : '<button class="btn main" type="button" data-again>Try again</button>'}`);
         d.foot.querySelector('[data-no]').onclick = () => d.close();
         const again = d.foot.querySelector('[data-again]'); if (again) again.onclick = sign; // nothing was signed, so asking again is safe
         return;
       }
       const s = signed.view, mine = s.from === me(), ok = s.lattice.valid && s.hash.valid && mine;
-      d.busy = false; d.title(ok ? 'Signed twice. Ready to send.' : mine ? 'A signature didn’t check out' : 'Signed by another address');
-      d.set(`${short}<dl class="kv"><div><dt>Signed by</dt><dd class="mono${mine ? '' : ' bad'}">${esc(cut(s.from, 10, 8))}</dd></div></dl>${mine ? '' : '<p class="say bad">These keys aren’t this account’s. Don’t send. Lock the wallet and open it again.</p>'}<div class="mt">${steps(s)}</div><p class="hint" style="margin-top:10px">Payment <span class="mono">0x${esc(cut(s.id, 10, 8))}</span>. Both signatures travel with it, and every node checks both.</p>`,
+      hold(false); d.title(ok ? 'Signed twice. Ready to send.' : mine ? 'A signature didn’t check out' : 'Signed by another address');
+      d.set(`${short}<dl class="kv"><div><dt>Signed by</dt><dd class="mono${mine ? '' : ' bad'}">${esc(cut(s.from, 10, 8))}</dd></div><div><dt>Payment number</dt><dd class="num">${esc(s.nonce)} <span class="sub">valid until block ${nf(s.expires)}</span></dd></div></dl>${mine ? '' : '<p class="say bad">These keys aren’t this account’s. Don’t send. Lock the wallet and open it again.</p>'}<div class="mt">${steps(s)}</div><p class="hint" style="margin-top:10px">Payment <span class="mono">0x${esc(cut(s.id, 10, 8))}</span>. Both signatures travel with it, and every node checks both.</p>`,
         `<p class="say" role="status"></p><button class="btn" type="button" data-no>Don’t send</button><button class="btn main" type="button" data-send ${ok ? '' : 'disabled'}>${icon('send')} Send payment</button>`);
       d.foot.querySelector('[data-no]').onclick = () => d.close();
       d.foot.querySelector('[data-send]').onclick = async () => {
-        const b = d.foot.querySelector('[data-send]'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Sending…'; d.busy = true;
+        const b = d.foot.querySelector('[data-send]'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Sending…'; hold(true);
         try {
-          let id;
-          try { ({ id } = await node.submit(signed.hex)); } catch (e) {
+          // Kept before it leaves, so it is known even if no answer comes (core/trust.js). If it can't be kept, it isn't sent.
+          await keepSent(sentEntry({ network: shown.name, from: me(), id: s.id, nonce: s.nonce, expires: s.expires, to, amount: String(v), fee: String(fe), hex: signed.hex }))
+            .catch(() => { throw new Error('This wallet couldn’t keep a copy of the signed payment, so nothing was sent. Try again.'); });
+          // Sent only when the node names this very payment: the id it gives back is the one worked out here.
+          const id = s.id;
+          try { if ((await at.submit(signed.hex))?.id !== id) throw Object.assign(new Error('The node’s answer wasn’t about this payment.'), { odd: true }); } catch (e) {
             // A timeout or a lost reply doesn't mean it wasn't sent: ask the node for this payment before saying so.
-            const there = await node.payment(s.id).catch(err => (err?.status === 404 ? null : undefined));
-            if (there?.id !== s.id) { e.unsure = there === undefined; throw e; }
-            id = s.id;
+            const there = await at.payment(id).catch(err => (err?.status === 404 ? null : undefined));
+            if (there?.id !== id) { e.unsure = there !== null || e.odd || !e.status; throw e; }
           }
-          if (note) { state.labels[id] = cleanLabel(note); saveLabels().catch(() => {}); }
-          d.busy = false; d.close();
+          if (note) { state.labels[id] = cleanLabel(note); saveLabels().catch(err => toast(`The note wasn’t saved: ${err.message}`, 'bad')); }
+          hold(false); d.close();
           toast('Sent. It’s waiting for the next block.', 'good');
           $('#f')?.reset(); note = ''; summary(); look();
           const known = checkRecipient(state.book, to).kind === 'saved';
@@ -273,7 +402,8 @@ export function send(tab = 'pay') {
             keep?.querySelector('input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); save(); } });
           }
           loadAccount().then(summary).catch(() => {});
-        } catch (e) { d.busy = false; b.disabled = false; b.innerHTML = 'Try again'; say(e.unsure ? `${e.message} It may still have gone through. Trying again is safe: the same payment can only go in once.` : e.message, true); }
+        } catch (e) { hold(false); b.disabled = false; b.innerHTML = 'Try again'; if (e.unsure) { const no = d.foot.querySelector('[data-no]'); if (no) no.textContent = 'Close'; }
+          say(e.unsure ? 'We couldn’t confirm that it was sent. It may have been sent. Press Try again: this payment can only go in once. Or look in History before you make a new one.' : e.message, true); }
       };
     };
   };
@@ -307,12 +437,22 @@ export function send(tab = 'pay') {
       // Nothing to spend yet: say so up front, with the two ways to get coins, instead of letting the form fail later.
       const noCoins = () => { if ($('#f') && !$('#nocoins') && state.account && left(0n) === 0n && BigInt(state.account.balance ?? 0) === 0n) f.querySelector('.sheet-b').insertAdjacentHTML('afterbegin', `<div class="note" id="nocoins"><div><b>Nothing to send yet</b>This account has no coins. <a href="#/receive">Receive some</a>${faucetHere() ? ' or get free ones from the faucet on the <a href="#/overview">overview</a>' : ''}.</div></div>`); };
       noCoins();
+      // A request made on the other network isn't filled in: paying it here would send other coins than were asked for.
+      // It is kept, and fills itself in after a press on the switch.
       const fill = link => {
+        if (wrongNet(link)) {
+          state.payWait = link; f.to.value = ''; look();
+          const its = networkOf(link); blocked(`This request is for the ${its}`, `You are on the ${here().label.toLowerCase()}, so nothing was filled in. Switch to the ${its} at the top to pay it there.`);
+          toast(`This request is for the ${its}. Switch to the ${its} at the top to pay it there.`, 'bad'); // the note under the form can be out of view
+          return;
+        }
+        state.payWait = null;
         f.to.value = link.address; if (link.amount) f.amt.value = link.amount;
         note = link.note ?? ''; $('#notehint').hidden = !note; $('#notehint').innerHTML = note ? `Request note: <b>${esc(note)}</b>` : '';
         summary(); look();
       };
-      if (state.payLink) { fill(state.payLink); state.payLink = null; toast('Filled in from the payment request. Check it before sending.'); }
+      const asked = state.payLink ?? (state.payWait && !wrongNet(state.payWait) ? state.payWait : null);
+      if (asked) { state.payLink = null; fill(asked); if (!wrongNet(asked)) toast('Filled in from the payment request. Check it before sending.'); }
       const fillMax = () => { f.amt.value = coins(left(fee())).replaceAll(',', ''); };
       const pickSpeed = k => { speedPick = k; for (const x of $$('#speed button')) x.setAttribute('aria-pressed', String(x.dataset.s === k)); if (maxed) fillMax(); summary(); };
       $('#speed').onclick = e => { const b = e.target.closest('[data-s]'); if (b) pickSpeed(b.dataset.s); };
@@ -333,7 +473,8 @@ export function send(tab = 'pay') {
         e.preventDefault();
         if (document.querySelector('dialog[open]')) return; // a confirm screen is already open: one at a time
         if (/^0x[0-9a-f]{64}$/i.test(f.to.value.trim())) f.to.value = lower(f.to.value.trim());
-        const link = readLink(f.to.value.trim()), to = link ? lower(link.address) : f.to.value.trim();
+        const link = readLink(f.to.value.trim()); if (link && wrongNet(link)) return fill(link);
+        const to = link ? lower(link.address) : f.to.value.trim();
         // A problem points at its field: the field is marked, read out and focused, so keyboard users land on it.
         const at = (field, text) => { field.setAttribute('aria-invalid', 'true'); field.focus(); problem(text); };
         f.to.removeAttribute('aria-invalid'); f.amt.removeAttribute('aria-invalid');
@@ -352,7 +493,7 @@ export function send(tab = 'pay') {
         }
         const v = toUnits(f.amt.value.trim()), fe = fee(), amtBad = amountProblem(f.amt.value);
         if (amtBad) return at(f.amt, amtBad);
-        if (left(fe) === 0n) return at(f.amt, 'There’s nothing to send yet. Receive coins, or get free ones from the faucet on the overview.');
+        if (left(fe) === 0n) return at(f.amt, faucetHere() ? 'There’s nothing to send yet. Receive coins, or get free ones from the faucet on the overview.' : 'There’s nothing to send yet. This account has no coins to spend on this network.');
         if (v > left(fe)) return at(f.amt, `That’s more than you can send now. You can send up to ${coins(left(fe))}.`);
         dialog(to, v, fe);
       };
@@ -507,7 +648,7 @@ const cmdRow = (title, text, command) => `<div class="mc-row"><div class="mc-t">
 export function receive() {
   const draw = () => {
     const amt = $('#amt').value.trim(), units = amt ? toUnits(amt) : null, note = $('#note').value;
-    const link = amt && !units ? me() : paymentLink(me(), units ? amt : '', note), asks = link !== me();
+    const link = amt && !units ? me() : paymentLink(me(), units ? amt : '', note, here().id), asks = link !== me();
     $('#qr').innerHTML = qrSvg(link, { label: `QR code for ${units ? `${coins(units)} to ` : ''}this account’s address` });
     // An amount that isn't valid (like 9 decimals) is never put in the code: say plainly that the code is the address alone.
     $('#linkline').innerHTML = amt && !units ? `The code holds just the address, without an amount${note.trim() ? ' or note' : ''}. Fix the amount above to add it.` : asks ? `The code is a payment request${units ? ` for <b>${amount(units)}</b>` : ''}${note.trim() ? `, with the note “${esc(note.trim())}”` : ''}. Opening the link fills in Send.<br><span class="mono linkout">${esc(link)}</span> ${copyBtn(link, 'Copy the payment link')}` : 'The code holds just the address.';
@@ -559,6 +700,12 @@ export function history(tab = 'payments') {
   let kind = 'all', text = '', inner = null, ready = false;
   const all = () => state.account?.payments ?? [];
   const blocks = () => state.account?.mined?.blocks ?? [];
+  const reserve = () => reserveOf(state.account);
+  // Bridge payouts join the list under All and Received, found by "bridge", the lock, the block, the amount or the lock's tx.
+  const creditMatch = c => {
+    const q = text.trim().toLowerCase().replace(/^\+/, '').replaceAll(',', '');
+    return !q || [String(c.lock), `lock ${c.lock}`, String(c.paidAtBlock), coins(c.nUnits).replaceAll(',', ''), c.robinhoodTx ?? '', c.holder ?? '', 'received from the bridge', 'robinhood'].some(v => String(v).toLowerCase().includes(q));
+  };
   // Mined blocks join the list under All and Mined; the other filters are about payments only.
   const minedMatch = b => {
     const q = text.trim().toLowerCase().replace(/^0x/, '').replaceAll(',', '');
@@ -573,13 +720,20 @@ export function history(tab = 'payments') {
     return `<span class="dir mined">${icon('pick')}</span><span><b>${nf(count)} block${count === 1 ? '' : 's'} mined</b> by this address. ${count > list.length ? `The newest ${nf(list.length)} paid` : count === 1 ? 'It paid' : 'They paid'} <b class="amt-in">+${coins(sum, 4)}${NM}</b>.${young ? ` ${list.length === 1 ? 'It unlocks' : young === list.length ? 'They unlock' : `${nf(young)} of them unlock`} within 20 blocks.` : ''}</span>`;
   };
   const pick = () => {
-    const pays = kind === 'mined' ? [] : filterPayments(all(), me(), { kind, text, labels: state.labels, who: whoIs });
+    const paid = paidOf(state.account);
+    let pays = kind === 'mined' ? [] : filterPayments(all(), me(), { kind, text, labels: state.labels, who: whoIs });
+    // A payment the bridge made is found by the bridge's words too ("bridge", its lock, the lock's tx).
+    if (text.trim() && paid.size && kind !== 'mined') {
+      const seen = new Set(pays.map(p => p.id));
+      pays = [...pays, ...filterPayments(all(), me(), { kind, labels: state.labels, who: whoIs }).filter(p => !seen.has(p.id) && p.from !== me() && paid.has(p.id) && creditMatch(paid.get(p.id)))];
+    }
     const mined = kind === 'all' || kind === 'mined' ? blocks().filter(minedMatch) : [];
-    return { pays, mined, rows: [...pays.map(p => ({ p, t: p.time ?? Infinity })), ...mined.map(b => ({ b, t: b.time ?? 0 }))].sort((x, y) => y.t - x.t) };
+    const credits = kind === 'all' || kind === 'in' ? reserve().filter(creditMatch) : [];
+    return { pays, mined, credits, rows: [...pays.map(p => ({ p, br: p.from === me() ? null : paid.get(p.id), t: p.time ?? Infinity })), ...mined.map(b => ({ b, t: b.time ?? 0 })), ...credits.map(c => ({ c, t: c.paidAtTime }))].sort((x, y) => y.t - x.t) };
   };
   const draw = () => {
     if (!ready) return;
-    const { rows } = pick(), total = all().length + blocks().length;
+    const { rows } = pick(), total = all().length + blocks().length + reserve().length;
     if ($('#list')) $('#list').innerHTML = table(rows, total, { kind, text });
     if ($('#count')) $('#count').textContent = !total ? '' : rows.length === total ? `${nf(total)} ${total === 1 ? 'entry' : 'entries'}` : `${nf(rows.length)} of ${nf(total)}`;
     if ($('#csv')) $('#csv').disabled = !rows.length;
@@ -590,7 +744,7 @@ export function history(tab = 'payments') {
   if (tab === 'network') inner = networkTab();
   const kinds = [['all', 'All'], ['in', 'Received'], ['out', 'Sent'], ['mined', 'Mined'], ['waiting', 'Waiting'], ['labelled', 'With a note']];
   return {
-    html: `${page({ title: 'History', art: 'sundial', alt: 'An engraved sundial with a keyhole', la: 'Annales', sub: tab === 'network' ? 'How the whole network is doing.' : 'Your newest payments and mined blocks, up to 50 of each, as the node lists them. Incoming signatures are checked here.' })}
+    html: `${page({ title: 'History', art: 'sundial', alt: 'An engraved sundial with a keyhole', la: 'Annales', sub: tab === 'network' ? 'How the whole network is doing.' : here().id === 'mainnet' ? 'Your newest payments, mined blocks and bridge payouts, up to 50 of each. Incoming signatures are checked here.' : 'Your newest payments and mined blocks, up to 50 of each, as the node lists them. Incoming signatures are checked here.' })}
       ${tabs('history', [['payments', 'Payments'], ['charts', 'Charts'], ['network', 'Network']], tab)}
       ${inner ? inner.html : `<div class="hx"><div class="tools hx-tools">
           <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search address, note, amount, block or id" autocomplete="off" spellcheck="false" aria-label="Search history"></label>
@@ -614,8 +768,8 @@ export function history(tab = 'payments') {
         draw(); $('#q').focus();
       };
       $('#csv').onclick = () => {
-        const { pays, mined, rows } = pick();
-        download(`nostra-history-${me().slice(-6)}-${new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)}.csv`, paymentsCsv(pays, me(), state.labels, mined), 'text/csv');
+        const { pays, mined, credits, rows } = pick();
+        download(`nostra-history-${me().slice(-6)}-${new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10)}.csv`, paymentsCsv(pays, me(), state.labels, mined, credits), 'text/csv');
         toast(`Saved ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} as CSV.`, 'good');
       };
     },
@@ -676,7 +830,7 @@ export function payment(id) {
     if ($('#lab')) $('#lab').onsubmit = async e => {
       e.preventDefault(); const l = cleanLabel(e.target.l.value);
       if (l) state.labels[id] = l; else delete state.labels[id];
-      await saveLabels(); toast(l ? 'Note saved.' : 'Note removed.', 'good');
+      try { await saveLabels(); toast(l ? 'Note saved.' : 'Note removed.', 'good'); } catch (err) { toast(`The note wasn’t saved: ${err.message}`, 'bad'); }
     };
     const s = $('[data-send]'); if (s) s.onclick = () => { state.payLink = { address: s.dataset.send, amount: '' }; location.hash = '#/send'; };
   };
@@ -725,7 +879,7 @@ export function payment(id) {
         amt: keys ? '<div class="balfig tx-amt tx-word">New keys</div>' : `<div class="balfig tx-amt${inn ? ' amt-in' : ''}">${self ? '' : out ? '−' : inn ? '+' : ''}${coins(p.amount)}${NM}${testTag()}</div>`,
         line: keys || self || (!out && !inn) ? withLine : '',
         rows: `<div><dt>Type</dt><dd>${kind}</dd></div>${party(keys ? 'Account' : 'From', p.from)}${keys ? '' : party('To', p.to)}${idRow('Payment id', p.id)}
-          <div><dt>Fee</dt><dd class="num">${amount(p.fee)}</dd></div>${blockRow(p.height, p.time)}<div><dt>Counter</dt><dd class="num">${esc(p.nonce)}</dd></div>`,
+          <div><dt>Fee</dt><dd class="num">${amount(p.fee)}</dd></div>${blockRow(p.height, p.time)}<div><dt>Payment number</dt><dd class="num">${esc(p.nonce)}</dd></div>`,
         actions: acts(keys || self ? '' : other, out ? 'Send to this address' : 'Send back', explorerAt(`tx/${id}`)) });
       boxes();
       paint(); wire();
@@ -742,18 +896,21 @@ export function payment(id) {
       }
       if (!$('#sig')) return;
       // What was signed, read from the payment's own bytes, next to what the node listed. They must be the same.
-      const r = verdict(view, p);
-      if (p.from !== me()) checked.set(id, r.ok ? 'ok' : 'bad');
+      const own = await ownView(view, p);
+      if (!$('#sig')) return;
+      const r = verdict(view, p, own);
+      views.set(id, { view, own }); checked.set(id, 'checked');
       const KEYS = {
         payment: 'The payment carries the sender’s keys, and the sender’s address is made from them.',
         address: 'The chain keeps the sender’s keys, and they match the sender’s address.',
-        node: Number(p.generation) > 0 ? 'The sender changed keys, so these keys come from the node. This device can’t tie them to the address.' : 'The keys the node sent don’t match the sender’s address.',
+        node: own ? 'This account changed keys. The node named these keys, and this wallet knows them as its own.' : Number(p.generation) > 0 ? 'The sender changed keys, so these keys come from the node. This device can’t tie them to the address.' : 'The keys the node sent don’t match the sender’s address.',
         none: 'The node didn’t send the sender’s keys, so the signatures can’t be checked.',
       };
       const row = (t, mine, theirs, show) => `<div><dt>${t}</dt><dd class="hx-copy">${show}${mine === theirs ? '' : ' <span class="tag need">Not what the list says</span>'}</dd></div>`;
-      $('#sigtag').innerHTML = r.ok ? '<span class="tag ok">✓✓ Both check out</span>' : '<span class="tag need">Doesn’t check out</span>';
-      $('#sig').innerHTML = `<p class="${r.ok ? 'sub' : 'bad'}">${r.ok
-        ? 'Both signatures were made by the sender’s keys, for exactly the details below. This doesn’t say the coins arrived: the confirmations above do.'
+      $('#sigtag').innerHTML = r.ok ? '<span class="tag ok">✓✓ Both check out</span>' : r.unproven ? '<span class="tag wait">Keys from the node</span>' : '<span class="tag need">Doesn’t check out</span>';
+      $('#sig').innerHTML = `<p class="${r.ok || r.unproven ? 'sub' : 'bad'}">${r.ok
+        ? `Both signatures were made by ${own ? 'this wallet’s own keys' : 'the sender’s keys'}, for exactly the details below. This doesn’t say the coins arrived: the confirmations above do.`
+        : r.unproven ? 'Both signatures check out for exactly the details below, but with keys the node named: the sender changed keys, and this device can’t tie those keys to the sender’s address yet. So this isn’t proof that the sender signed it.'
         : !r.keysOk ? `${KEYS[view.keysFrom] ?? KEYS.none} Don’t rely on this payment.`
         : !r.sigs ? 'A signature doesn’t check out against the sender’s keys. Don’t rely on this payment.'
         : `What was signed differs from what the node lists (${esc(r.differs.join(', ').toLowerCase() || 'id')}). Don’t rely on this payment.`}</p>

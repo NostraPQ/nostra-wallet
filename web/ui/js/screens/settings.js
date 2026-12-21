@@ -6,7 +6,7 @@ import { autoLockMinutes, isUnlocked, lock, setAutoLock } from '../keys.js';
 import { accountActs, amount, go, here as netHere, host, isWatch, me, needs, netSwitch, node, onNetSwitch, page, redraw, reopen, shownAccounts, state, tryAgain } from '../state.js';
 import { sigil } from '../sigil.js';
 import { NAME_MAX, defaultName } from '../../../core/accounts.js';
-import { PICKED, useAdapter } from '../host.js';
+import { useAdapter } from '../host.js';
 import { webChoices } from '../../../core/networks.js';
 import { setTheme, themeChoice } from '../theme.js';
 import { cut } from '../../../core/money.js';
@@ -47,6 +47,7 @@ const addr = a => `<span class="set-addr"><span class="mono">${esc(cut(a, 8, 6))
 // Accounts: every account with its portrait, name, short address and balance. Names change in place; any account
 // but the first can be hidden, which only takes it off the lists. Balances are kept between redraws so nothing flickers.
 const balances = new Map();
+addEventListener('networkchange', () => balances.clear()); // each network has balances of its own
 const balOf = a => (balances.has(a) ? amount(balances.get(a), 4) : '<span class="acc-wait" aria-label="Asking the node">…</span>');
 function accountRow(a, hidden = false) {
   const on = a.index === state.active;
@@ -150,7 +151,7 @@ export function settings(to) {
         <div class="set-r set-foot"><p class="say" role="status"></p><div class="set-c"><button class="btn main">Save and connect</button></div></div>
       </form>` : ''}
       <div class="k-panel sheet set-p">
-        ${row('Network', `Each network has its own coins. The same 24 words give the same address on each, with a balance of its own. Testnet N are not real N.${desktop ? ' The wallet opens on the network chosen here, with that network’s own wallet files.' : ''}`, netSwitch('netpick'))}
+        ${row('Network', `Your wallet and its address are the same on each network. The coins are separate. Testnet N are not real N.${desktop ? ' The wallet opens on the network chosen here, with that network’s own wallet files.' : ''}`, netSwitch('netpick'))}
         ${row('Connection', desktop ? '' : node.base.startsWith('/') ? `The node behind this website, at <span class="mono">${esc(location.origin + node.base)}</span>.` : `The ${esc(netHere().label.toLowerCase())} node, at <span class="mono">${esc(node.base)}</span>.`, '<span id="conntag"><span class="tag">Asking</span></span>', { cls: 'set-keep' })}
         <div id="conn" aria-live="polite"><div class="set-r set-d"><p class="loading"><span class="spin"></span> Asking the node…</p></div></div>
       </div>
@@ -207,7 +208,7 @@ export function settings(to) {
               b.disabled = true; b.innerHTML = '<span class="spin"></span> Looking…'; say.className = 'say acc-say';
               try {
                 const found = await accountActs.find(t => { say.textContent = t; });
-                const s = $('#acc-say'); if (s) { s.textContent = found.length ? `Found ${found.join(', ')}. ${found.length > 1 ? 'They’re' : 'It’s'} back on the list.` : 'No other used accounts. Everything from your words is here.'; s.className = `say acc-say${found.length ? ' good' : ''}`; }
+                const s = $('#acc-say'); if (s) { s.textContent = found.length ? `Found ${found.join(', ')}. ${found.length > 1 ? 'They’re' : 'It’s'} back on the list.${found.missed}` : found.none + found.missed; s.className = `say acc-say${found.length ? ' good' : ''}`; }
               } catch (err) { const s = $('#acc-say'); if (s) { s.textContent = err.message; s.className = 'say acc-say bad'; } }
               if (b.isConnected) { b.disabled = false; b.innerHTML = was; }
             }
@@ -231,7 +232,7 @@ export function settings(to) {
         } catch (e) { if (!here()) return; tag.innerHTML = '<span class="tag need"><i class="d"></i>Offline</span>'; tryAgain(box, { text: e.message, again: show }); }
       };
       show(); showConn = show;
-      $('#unwatch')?.addEventListener('click', async () => { await host.removeVault(); await reopen(); lock(); go(state.vault ? '#/overview' : '#/welcome'); });
+      $('#unwatch')?.addEventListener('click', () => accountActs.removeWallet(state.wallets.current)); // asks first, and names the address
       $('#proto')?.addEventListener('click', () => {
         try { navigator.registerProtocolHandler('web+nostra', `${location.origin}/#/pay/%s`); toast('Your browser will ask to confirm.', 'good'); } catch (e) { toast(`This browser won’t do that: ${e.message}`, 'bad'); }
       });

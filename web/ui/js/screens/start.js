@@ -7,7 +7,7 @@ import { MIN_PASSWORD, passwordProblem } from '../../../core/password.js';
 import { cut } from '../../../core/money.js';
 import { $, $$, copyText, download, esc, eyes, icon, modal, nf, onSubmit, popList, toast } from '../dom.js';
 import { ask, isUnlocked, setUnlocked } from '../keys.js';
-import { accountActs, go, homeNetwork, host, importProblem, loadData, netName, netSwitch, node, onNetSwitch, reopen, shownAccounts, state, thisWallet } from '../state.js';
+import { accountActs, go, homeNetwork, host, loadData, ownNetwork, netName, netSwitch, node, onNetSwitch, reopen, shownAccounts, state, thisWallet } from '../state.js';
 import { lock } from '../keys.js';
 import { sigil } from '../sigil.js';
 import { addressProblem } from '../../../core/money.js';
@@ -28,7 +28,10 @@ async function opened(result) {
   const sameOne = state.vault?.address === result.vault.address && state.vault?.type !== 'nostra-watch';
   const other = state.replacing && !sameOne && state.vault?.type !== 'nostra-watch' ? state.vault : null; // "Forgot the password?" with another wallet's words
   try {
-    if (state.replacing && sameOne) await host.saveVault(result.vault, true, await ask('fileProof', { data: result.vault.data }));
+    if (state.replacing && sameOne) {
+      if (!await sureToReplace()) throw new Error('Nothing was changed. The saved wallet is as it was.');
+      await host.saveVault(result.vault, true, await ask('fileProof', { data: result.vault.data }));
+    }
     else await host.addWallet(result.vault);
   } catch (e) { lock(); throw e; } // the keys just made are wiped again
   state.wallets = await host.wallets();
@@ -54,6 +57,26 @@ async function keepStorage() {
     if (await navigator.storage.persisted() || await navigator.storage.persist()) return;
   } catch { /* treated as a no */ }
   toast('This browser may clear saved data when space runs low. Save a copy of your wallet file: Security, then Wallet file.');
+}
+// The words typed after "Forgot the password?" are the saved wallet's own. Its file is written again with the new password,
+// so the person is asked first; closing the question changes nothing. Gives true only for a press on the main button.
+const ANSWER_IN = 120_000;
+function sureToReplace() {
+  return new Promise(done => {
+    let yes = false, limit = 0;
+    const close = () => d.close(); // no answer in two minutes, or Back: a no, and the keys just made are wiped
+    const w = thisWallet(), name = w?.name ?? 'the saved wallet';
+    const d = modal({
+      title: `Set the new password for ${name}?`,
+      body: `<p>These are the 24 words of <b>${esc(name)}</b>, <span class="mono">${esc(cut(state.vault.address, 10, 8))}</span>.</p>
+        <p class="mt">It gets the new password, and the old password stops working. Its address, coins, accounts and notes stay as they are, on the mainnet and the testnet.</p>`,
+      foot: '<button class="btn" type="button" data-no>Keep the old password</button><button class="btn main" type="button" data-yes>Set the new password</button>',
+      onClose: () => { clearTimeout(limit); removeEventListener('hashchange', close); done(yes); },
+    });
+    d.foot.querySelector('[data-no]').onclick = () => d.close();
+    d.foot.querySelector('[data-yes]').onclick = () => { yes = true; d.close(); };
+    limit = setTimeout(close, ANSWER_IN); addEventListener('hashchange', close);
+  });
 }
 // The words typed after "Forgot the password?" made a different wallet. Nothing was written over: say so plainly,
 // and offer the saved wallet's locked file as a download too.
@@ -218,6 +241,7 @@ export function restore() {
         <label>Your 24 words<textarea name="phrase" rows="4" class="notranslate" translate="no" autocomplete="off" spellcheck="false" autocapitalize="none" required></textarea></label>
         <p class="sub" id="count" style="margin-top:6px">0 of 24 words</p>
         <p class="sub fine" style="margin-top:6px">Only words that a Nostra wallet made belong here. Don’t type the words of a Bitcoin or Ethereum wallet.</p>
+        <p class="sub fine" style="margin-top:6px">Type your words only here, in your own wallet. Nobody from Nostra ever asks for them.</p>
         <details style="margin-top:14px"><summary class="more">Changed your keys before?</summary><label style="margin-top:12px">Key changes made with this wallet<input type="number" name="generation" min="0" max="999" value="0"></label><p class="sub" style="margin-top:6px">Leave this at 0 unless you changed this wallet’s keys, for example with the terminal wallet.</p></details>
         <div style="margin-top:22px">${passwordFields(`A password for this ${host.kind === 'desktop' ? 'computer' : 'browser'}`)}</div>
         <p class="say" role="status"></p><div class="row gap"><button class="btn main">Restore my wallet</button><a class="btn" href="#/welcome">Cancel</a></div></form>` }),
@@ -272,8 +296,6 @@ export function importOld() {
         // A file saved by this wallet ("Save a copy") is already locked the current way: open it with its password,
         // as unlocking does, and keep it exactly as it is. Only a file with lighter lock settings is locked again.
         if (backup?.type === 'nostra-wallet') {
-          // A file made for another network isn't opened here at all: the password isn't even tried.
-          const wrong = importProblem(backup); if (wrong) throw new Error(wrong);
           const { vault: again, ...opened1 } = await ask('open', { vault: backup, password: f.old.value, reseal: true });
           return opened({ ...opened1, vault: again ?? backup });
         }
@@ -294,7 +316,7 @@ export function watch() {
     run() {
       onSubmit($('#f'), 'Saving…', async () => {
         const a = $('#f').a.value.trim(), problem = addressProblem(a); if (problem) throw new Error(problem);
-        const vault = { type: 'nostra-watch', version: 1, address: a, network: homeNetwork(), made: Date.now() };
+        const vault = { type: 'nostra-watch', version: 1, address: a, network: ownNetwork().name, made: Date.now() }; // the network's name is for older versions: this one doesn't use it
         await host.addWallet(vault);
         // the open wallet logs out first, quietly: only the watched address is open after this
         if (isUnlocked()) { state.quietLock = true; try { lock(); } finally { state.quietLock = false; } }
@@ -348,7 +370,7 @@ export function unlock() {
     html: stage({ art: 'temple-hi', close: true, gear: true, alt: 'An engraved temple with two locks on its door', tag: TAG(), la: 'Salve iterum',
       meta: `<span id="netmeta"><i class="dot"></i>${netLine()}</span><span>ML-DSA-65 + SLH-DSA-SHA2-128s</span>`, en: 'Welcome back.',
       body: `${chip()}<form id="f">${who()}<label for="pw">Password</label><input id="pw" type="password" name="p" autocomplete="current-password" required autofocus enterkeyhint="go"><p class="say" role="status"></p><div class="row gap"><button class="btn main">Unlock</button><a class="btn to-settings" href="#/settings">Settings</a></div></form>
-        <p class="sub fine forgot">Forgot the password? <button class="more" id="other" type="button">Restore from your 24 words</button></p>` }),
+        <p class="sub fine forgot">Forgot the password? <button class="more" id="other" type="button">Restore from your 24 words</button></p>${host.kind === 'web' ? netChoiceLine() : ''}` }),
     run(onEnd) {
       // The node is asked every few seconds even while locked; this keeps the quiet status row current.
       const t = setInterval(() => { const n = $('#netmeta'); if (n) { n.lastChild.textContent = netLine(); n.classList.toggle('off', !state.online); } }, 1500);
@@ -361,7 +383,7 @@ export function unlock() {
         go(state.after && state.after !== '#/unlock' ? state.after : '#/overview');
       });
       $('#other').onclick = () => { state.replacing = true; go('#/restore'); };
-      bindChip();
+      bindChip(); onNetSwitch($('#netline'), toast);
       // Phones: when the keyboard opens, keep the Unlock button in view.
       $('#pw').addEventListener('focus', () => setTimeout(() => $('#f .btn.main')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 350));
     },

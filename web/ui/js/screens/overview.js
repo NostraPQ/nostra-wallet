@@ -2,10 +2,10 @@
 // activity, and the two-locks relief that says every payment is signed twice.
 import { coins, cut } from '../../../core/money.js';
 import { spendable } from '../../../core/history.js';
-import { $, esc, icon, nf, secs, speed, toast } from '../dom.js';
-import { accountName, cachedAccount, faucetHere, host, isWatch, loadAccount, me, netName, netTag, node, onTest, state, testTag, NM, tryAgain } from '../state.js';
+import { $, copyText, esc, icon, nf, secs, speed, toast } from '../dom.js';
+import { accountName, cachedAccount, faucetHere, here, host, isWatch, loadAccount, me, netName, netTag, node, onTest, state, testTag, NM, tryAgain } from '../state.js';
 import { arm, disarm } from '../minerule.js';
-import { feedList, rememberFaucet } from './wallet.js';
+import { creditsOf, feedList, rememberFaucet } from './wallet.js';
 
 // "1,284.50316" → big whole part, small decimals
 // Balances on this screen always show four decimals, zeros included, so the banknote, "ready to
@@ -178,6 +178,11 @@ function engrave(card) {
   return () => { sizes.disconnect(); removeEventListener('theme', recolour); removeEventListener('railsettle', draw); };
 }
 
+// The bridge between Nostra and Robinhood Chain. Its one address; it is offered only where coins are real (the mainnet),
+// and only for a wallet that can also send (not a watched address, not an old file without 24 words).
+const BRIDGE = 'https://bridge.nostra.sh/#in';
+const bridgeHere = () => here().id === 'mainnet' && !isWatch() && state.info?.kind !== 'keys';
+
 export function overview() {
   let ms = null;
   const m = null, a0 = me();
@@ -212,7 +217,7 @@ export function overview() {
     $('#meter').parentElement.hidden = total === 0n; // an empty wallet has nothing to measure
     const out = a.payments.filter(p => !p.height && p.from === me()).length;
     $('#wait').textContent = wait > 0n ? `${waitShown > 0n ? fixed4(waitShown) : coins(wait, 4)} waiting${out ? `, ${out} payment${out > 1 ? 's' : ''} going out` : ', mining rewards unlock after 20 blocks'}` : total > 0n ? 'Nothing locked' : '';
-    $('#acts').innerHTML = feedList(a.payments, 5, a.mined?.blocks ?? []);
+    $('#acts').innerHTML = feedList(a.payments, 5, a.mined?.blocks ?? [], creditsOf(a));
     drawMiner();
   };
 
@@ -231,8 +236,8 @@ export function overview() {
             <div class="shine" aria-hidden="true"></div>
           </article>
           </div>
-          <p class="netnote" id="netnote"${onTest() ? ' hidden' : ''}><b>Same address, separate coins.</b> Your 24 words give this address on the testnet too. Testnet N stay there: they are not real N and never move to the mainnet.</p>
-          <div class="ov-acts">${isWatch() ? '' : `<a class="act main" href="#/send" aria-label="Send: pay an address"><i>${icon('send')}</i><b>Send</b><span>Pay an address</span></a>`}<a class="act" href="#/receive" aria-label="${isWatch() ? 'Show the address and its code' : 'Receive: your address and code'}"><i>${icon('recv')}</i><b>${isWatch() ? 'Show the address' : 'Receive'}</b><span>${isWatch() ? 'The address and its code' : 'Your address and code'}</span></a><button class="act" type="button" data-copy="${esc(a0)}" aria-label="Copy address ${esc(cut(a0, 6, 4))}"><i>${icon('copy')}</i><b>Copy address</b><span>${esc(cut(a0, 6, 4))}</span></button><button class="act" id="tap" type="button" aria-label="Get testnet N from the faucet" hidden><i>${icon('plus')}</i><b>Get testnet N</b><span>From the faucet</span></button></div><div id="tapsay"></div>
+          ${state.info?.kind === 'keys' ? '' : host.kind === 'desktop' ? `<p class="netnote"${onTest() ? ' hidden' : ''}><b>Same address, separate coins.</b> Your 24 words give this address on the testnet too. Testnet N stay there: they are not real N and never move to the mainnet.</p>` : `<p class="netnote"><b>One wallet, both networks.</b> <span>Same address, separate coins. Testnet N are not real N and never move to the mainnet.</span></p>`}
+          <div class="ov-acts">${isWatch() ? '' : `<a class="act main" href="#/send" aria-label="Send: pay an address"><i>${icon('send')}</i><b>Send</b><span>Pay an address</span></a>`}<a class="act" href="#/receive" aria-label="${isWatch() ? 'Show the address and its code' : 'Receive: your address and code'}"><i>${icon('recv')}</i><b>${isWatch() ? 'Show the address' : 'Receive'}</b><span>${isWatch() ? 'The address and its code' : 'Your address and code'}</span></a><button class="act" type="button" data-copy="${esc(a0)}" aria-label="Copy address ${esc(cut(a0, 6, 4))}"><i>${icon('copy')}</i><b>Copy address</b><span>${esc(cut(a0, 6, 4))}</span></button>${bridgeHere() ? `<a class="act" id="bridge" href="${BRIDGE}" target="_blank" rel="noopener" aria-label="Bridge: to and from Robinhood Chain. Opens bridge.nostra.sh in a new tab and copies your address"><i>${icon('ext')}</i><b>Bridge</b><span>To and from Robinhood Chain</span></a>` : ''}<button class="act" id="tap" type="button" aria-label="Get testnet N from the faucet" hidden><i>${icon('plus')}</i><b>Get testnet N</b><span>From the faucet</span></button></div>${bridgeHere() ? '<p class="netnote bridgeline">Bring $NOSTRA from Robinhood Chain to this wallet, or send NOSTRA back.</p>' : ''}<div id="tapsay"></div>
         </section>
         <aside class="stele" aria-label="At a glance">
           <figure class="stele-head"><img src="ui/art/sera.webp" loading="lazy" decoding="async" width="900" height="690" alt="Stone relief of two padlocks on one plinth: every payment carries two locks"><figcaption><b>Every payment is signed twice.</b> ML-DSA-65 and SLH-DSA-SHA2-128s: two kinds of post-quantum maths, so breaking one isn’t enough.</figcaption></figure>
@@ -254,6 +259,12 @@ export function overview() {
 
     async run(onEnd) {
       onEnd(engrave($('.bank')));
+      // The bridge app can't take an address from its link, so the button copies the address in use as it opens the app:
+      // the person pastes it there as the Nostra address to be paid. Only the public address; nothing else leaves here.
+      $('#bridge')?.addEventListener('click', async () => {
+        const ok = await copyText(me());
+        toast(ok ? 'Your mainnet address is copied. Paste it into the bridge as your Nostra address.' : 'Copy your address from Receive, then paste it into the bridge as your Nostra address.', ok ? 'good' : 'bad');
+      });
       const tap = $('#tap');
       if (faucetHere()) tap.hidden = false; // never on a network without a faucet of its own, whatever the node offers
       // The faucet gives once a day per address. The wallet remembers when this address last claimed and counts down,
