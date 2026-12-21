@@ -43,6 +43,8 @@ Not protected yet:
 - **The website wallet trusts the server that serves it.** Integrity values stop a changed script from loading, but
   the page that carries those values comes from the same server. The desktop app doesn't have this limit: its files
   are on your computer.
-- **The downloads are not signed** with a developer certificate yet. Check them against `SHA256SUMS.txt`.
+- **Desktop version 1.0.0 (14 December 2026) is out of date.** It doesn't have the checks the website wallet has today, and
+  its download is paused. Open the same wallet at wallet.nostra.sh or with the terminal wallet.
+- **The desktop downloads are not signed** with a developer certificate yet. Check them against `SHA256SUMS.txt`.
 - The wallet believes the node it is connected to about balances and history. It checks the signatures itself, but
   not the proof of work.
