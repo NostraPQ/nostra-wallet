@@ -50,3 +50,5 @@ if (DESKTOP && typeof addEventListener === 'function') { // a real window (the t
   addEventListener('pagehide', () => say('bye'));
   addEventListener('pageshow', () => say('alive'));
 }
+// The website looks for files that fell off its list. The app's files are in folders the person can see, so it doesn't.
+export const idbKeys = async () => [];
