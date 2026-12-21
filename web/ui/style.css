@@ -1850,9 +1850,9 @@ html:not([data-theme]){background:var(--bg)}
 .skip:focus,.skip:focus-visible{transform:none;outline:3px solid var(--v3);outline-offset:3px}
 :root[data-theme=dark] .skip{color:var(--ink);background:#ECE9F4}
 
-/* ===== 15c (15 Dec): Send's earlier-payment lines, a short address never breaks inside (quality, 15a) ===== */
+/* ===== 15c (15 Dec): Send's earlier-payment lines, a short address never breaks inside ===== */
 #earlier .mono{white-space:nowrap}
 
-/* ===== 17a (17 Dec): no page noise (co-dev: noise only in banner pictures). The full-screen grain layer is hidden;
+/* ===== 17a (17 Dec): no page noise. The full-screen grain layer is hidden;
    the pictures keep their own texture (.rail::before, .stone-side::before, .stage-scene::after) ===== */
 .grain{display:none!important}
