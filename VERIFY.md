@@ -37,12 +37,12 @@ Take `check.mjs` and `allowed_signers` from https://github.com/NostraPQ/wallet-w
 
     node check.mjs --manifests https://raw.githubusercontent.com/NostraPQ/nostra-wallet/main/releases --signers allowed_signers
 
-`same 19d` (or the newest version) means every file you were served is the signed release. Anything else: don't type
+`same 19g` (or the newest version) means every file you were served is the signed release. Anything else: don't type
 your words, and tell us.
 
 **Just the signature of a manifest:**
 
-    ssh-keygen -Y verify -f allowed_signers -I nostra-release -n nostra-wallet-release -s wallet-19d.json.sig < wallet-19d.json
+    ssh-keygen -Y verify -f allowed_signers -I nostra-release -n nostra-wallet-release -s wallet-19g.json.sig < wallet-19g.json
 
 It must say `Good "nostra-wallet-release" signature for nostra-release with ED25519 key SHA256:7tW0y2Qe8t+Oz/LzKRHGU/MNwFOZz1xHyi/wKHz81Wk`.
 
