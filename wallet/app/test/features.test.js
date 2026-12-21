@@ -76,7 +76,7 @@ test('payment requests: amount and note make a nostra: link, and reading it back
   assert.deepEqual(readLink(link), { address: A, amount: '2.5', note: 'Lunch & coffee' });
   assert.deepEqual(readLink(`web+nostra:${A}?note=Hi`), { address: A, amount: '', note: 'Hi' });
   assert.equal(paymentLink(A, '', 'Just a note'), `nostra:${A}?note=Just%20a%20note`);
-  assert.equal(readLink(`nostra:${A}?amount=abc`), null);
+  assert.deepEqual([readLink(`nostra:${A}?amount=abc`).address, readLink(`nostra:${A}?amount=abc`).amount], [A, ''], 'the address is kept, and the amount’s problem is said');
   assert.equal(readLink(`nostra:0x${'ab'.repeat(20)}`), null, 'Ethereum addresses are never read as payment links');
   assert.equal(groups(`0x${'1234'.repeat(16)}`), `0x ${'1234 '.repeat(16).trim()}`);
 });
@@ -253,7 +253,7 @@ test('the network switch and "Copy the 24 words" are on the screens, with a clos
   assert.match(settings, /netSwitch\('netpick'\)/, 'in Settings');
   assert.match(start, /Copy the 24 words/);
   assert.match(start, /Paste them only into your own safe place/);
-  assert.match(start, /writeText\(' '\)[^\n]*60_000|60_000\)/, 'the clipboard is emptied after 60 seconds');
+  assert.match(start, /clearClipboard\(60\)/, 'the clipboard is emptied after 60 seconds, if the browser allows it');
   assert.doesNotMatch(start, /There is no "Copy words"/);
 });
 

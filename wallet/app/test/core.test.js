@@ -129,8 +129,10 @@ test('portfolio numbers: payments by day, totals, fees and what can be spent', (
 });
 
 test('the node module: one place for the address and the API, with features the screens can check', async () => {
-  const calls = [];
-  const fake = async (url, options) => { calls.push([url, options?.method ?? 'GET', options?.body]); return { ok: true, json: async () => ({ fine: true }) }; };
+  const calls = [], address = `0x${'aa'.repeat(32)}`;
+  // answers as a node gives them: core/node.js refuses anything else
+  const ANSWERS = [['accounts/', { address, balance: '0', spendable: '0', nonce: '0', nextNonce: '0', keysStored: false, generation: 0, payments: [], lastSent: null }], ['status', { height: 5 }], ['', { id: 'x' }]];
+  const fake = async (url, options) => { calls.push([url, options?.method ?? 'GET', options?.body]); return Response.json(ANSWERS.find(([part]) => url.includes(part))[1]); };
   const node = createNode({ base: 'http://127.0.0.1:4310/api/', fetch: fake });
   await node.status();
   await node.account(`0x${'aa'.repeat(32)}`);
@@ -145,7 +147,7 @@ test('the node module: one place for the address and the API, with features the 
   await assert.rejects(node.changeKeys(), /needs chain support/);
   // A node that reports the features switches them on, in the same object the screens hold.
   const { features } = node;
-  const able = createNode({ base: 'http://127.0.0.1:4310/api', fetch: async (url, options) => { calls.push([url, options?.method ?? 'GET', options?.body]); return { ok: true, json: async () => ({ features: { keyChange: true, keysOnce: true, mining: false } }) }; } });
+  const able = createNode({ base: 'http://127.0.0.1:4310/api', fetch: async (url, options) => { calls.push([url, options?.method ?? 'GET', options?.body]); return Response.json({ height: 5, features: { keyChange: true, keysOnce: true, mining: false } }); } });
   await able.status();
   assert.deepEqual([able.features.keyChange, able.features.keysOnce, able.features.mining], [true, true, true]);
   await able.changeKeys('beef');
@@ -157,7 +159,7 @@ test('the node module: one place for the address and the API, with features the 
   assert.ok(ADAPTERS['nostra-v0']);
   const down = createNode({ fetch: async () => { throw new Error('refused'); } });
   await assert.rejects(down.status(), /Can’t reach the node/);
-  const refuses = createNode({ fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: 'Too small.' }) }) });
+  const refuses = createNode({ fetch: async () => Response.json({ error: 'Too small.' }, { status: 400 }) });
   await assert.rejects(refuses.status(), /Too small/);
 });
 

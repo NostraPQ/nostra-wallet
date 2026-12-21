@@ -89,7 +89,7 @@ test('mainnet’s rules in the wallet: real N, final at 100, no faucet, no seaso
   assert.equal(coinWord(mainnet), 'N');
   assert.equal(coinWord(testnet), 'testnet N');
   assert.equal(coinWord(rehearsal), 'rehearsal N');
-  assert.equal(mainnet.cli, '', 'the mainnet release’s nostra command joins mainnet by itself');
+  assert.equal(mainnet.cli, '--network mainnet', 'the command names its network, so it is right in every version');
   assert.equal(rehearsal.cli, '--network rehearsal');
   // closed: no first block and no node until the start; the explorer address is set but the entry stays hidden.
   // open: its first block, its public node, and the testnet's explorer on its own host.
