@@ -9,12 +9,12 @@ come from the same screens and the same code.
 **It opens on the mainnet, where coins are real.** The testnet, whose coins are worth nothing, is one press away. The
 code has had no outside review yet. See [SECURITY.md](SECURITY.md).
 
-The website wallet here is release **19g** (21 December 2026), the one in `releases/wallet-19g.json`. What changed: [CHANGELOG.md](CHANGELOG.md).
+The website wallet here is release **19h** (24 December 2026), the one in `releases/wallet-19h.json`. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 **The desktop download is paused.** Version 1.0.0 (14 December 2026) doesn't have the checks the website wallet has today,
 and the next version isn't out yet. A wallet made with it opens at [wallet.nostra.sh](https://wallet.nostra.sh): use
 "Save a copy" in the app, then "Open it here" on the website, or type your 24 words. The desktop source here already uses
-the 19g screens.
+the 19h screens.
 
 Node.js 22 or later, nothing else. No packages are installed: the few libraries it uses are copied in
 and listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
@@ -40,7 +40,7 @@ The terminal wallet (`nostra wallet …`) lives with the node in
 
 | Folder | What it is |
 |---|---|
-| `web/` | The website wallet, release 19g: plain files, no build step. The same files wallet.nostra.sh serves, and `compare.mjs` checks that |
+| `web/` | The website wallet, release 19h: plain files, no build step. The same files wallet.nostra.sh serves, and `compare.mjs` checks that |
 | `releases/` | The signed list of every file, with its SHA-256, for each website release. How to check one: [VERIFY.md](VERIFY.md) |
 | `wallet/app/` | The desktop app: a small local server (`start.mjs`), a miner engine (`miner/`, not shown in the screens of this version), the files that pack the downloads, and the tests |
 | `chain-1.0.0/` | Node 1.0.0, with only the paths to the signature code changed. The desktop wallet uses it to sign and check on the mainnet, with the same payment code as the website. As a node it is too old to follow the mainnet: use [nostra-chain](https://github.com/NostraPQ/nostra-chain) |

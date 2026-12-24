@@ -2,6 +2,33 @@
 
 The files of every release are listed and signed in `releases/`. How to check them: [VERIFY.md](VERIFY.md).
 
+## 19h (24 December 2026)
+
+**Sending**
+
+- The wallet signs with the key set your account's last payment proves, not with the one a node names. While a key change is
+  still waiting, it asks you to send after the next block.
+- On the mainnet, if the node seems more than a day behind, Send says so and asks before you sign: such a payment may never arrive.
+- A payment link that ends at its “?” or at “network=”, or that names two networks or two amounts, is refused instead of half filled in.
+- A payment link that can’t be read clears the Send form, so an earlier request never stays in it.
+- An earlier payment that was looked up while the wallet was locked is checked again once it is unlocked.
+
+**Your wallet file and words**
+
+- “Show my words” asks for the newest password, also in a tab that was open before the change.
+- Two tabs changing the password at the same time: the second one is refused, and nothing is written over.
+- The timer that hides your 24 words belongs to the words it was started for. It no longer hides words you show again later.
+
+**Numbers and words on screen**
+
+- Received, Sent and fees count only payments that are in a block, and say when only the newest 50 are counted.
+- A final payment's block count goes on. Times never read "60 s" or "1 h 60 min".
+- The faucet's answer is right also when the browser can't store anything.
+- When nothing was signed, both seals say "Not signed".
+- "Is my key exposed?" also finds a Bitcoin address with extra 1s in front.
+
+Thanks to everyone who reported problems to us privately.
+
 ## 19g (21 December 2026)
 
 **Amounts and requests**
