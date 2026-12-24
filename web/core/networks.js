@@ -49,8 +49,8 @@ const MAINNET_EXPLORER = 'https://explorer.nostra.sh';
 const MAINNET_NODE = 'https://explorer.nostra.sh';
 // A real block of each open network, deep in its chain when this version was made: the highest height a node may claim is
 // counted from it, not from the network's start, so the room a lying node gets stays about a day (core/trust.js,
-// a private report, 20 Dec 2026). Each version moves these up. mainnet 9500 = 026191a1…51d0, testnet 20600 = b3b313cb…483b.
-const MAINNET_ANCHOR = Object.freeze({ height: 9500, time: 1797822731 }), TESTNET_ANCHOR = Object.freeze({ height: 20600, time: 1797819983 });
+// a private report, 20 Dec 2026). Each version moves these up. mainnet 14000 = d7a49877…0b65, testnet 24000 = 926544e4…ebb4.
+const MAINNET_ANCHOR = Object.freeze({ height: 14000, time: 1798094666 }), TESTNET_ANCHOR = Object.freeze({ height: 24000, time: 1798040540 });
 
 export const NETWORKS = Object.freeze({
   testnet: network('testnet', 'nostra-testnet-1', 'Nostra testnet', 'Testnet', 'test', '881fecc45740a67df2500d23f90f1b94585047bb95a993954d31859586539826',

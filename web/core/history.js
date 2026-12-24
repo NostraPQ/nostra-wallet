@@ -22,9 +22,11 @@ export function byDay(account, { days = 14, now = Date.now() / 1000 } = {}) {
   return list;
 }
 
+// What the listed payments add up to. One still waiting for a block hasn't arrived and hasn't left yet: it counts once it is in one.
 export function totals(account, reward = 10n * 100_000_000n) {
   let sent = 0n, received = 0n, fees = 0n, outCount = 0, inCount = 0;
   for (const p of account.payments ?? []) {
+    if (!p.height) continue;
     if (p.kind === 'keyChange') { fees += BigInt(p.fee); continue; }
     if (p.from === account.address) { sent += BigInt(p.amount); fees += BigInt(p.fee); outCount++; }
     if (p.to === account.address) { received += BigInt(p.amount); inCount++; }

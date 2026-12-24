@@ -77,7 +77,11 @@ export function readLink(input) {
   // The scheme in any case (RFC 3986, 3.1), and the address too: it is kept in lower case, as Send does with a typed one.
   const m = /^(?:(?:web\+)?nostra:(?:\/\/)?)?(0x[0-9a-f]{64})(?:\?(.*))?$/i.exec(s);
   if (!m) return null;
-  const q = new URLSearchParams(m[2] ?? ''), amount = q.get('amount') ?? '';
+  // The terminal wallet's checks: a link cut off at "?" or "network=" lost its network, and one that names a network or an amount
+  // twice can be read two ways. Neither is filled in.
+  const q = new URLSearchParams(m[2] ?? ''), names = [...q.keys()].map(k => k.toLowerCase().replace(/^amp;/, ''));
+  if (m[2] === '' || q.get('network') === '' || ['network', 'amount'].some(k => names.filter(n => n === k).length > 1 || (names.includes(k) && !q.has(k)))) return null;
+  const amount = q.get('amount') ?? '';
   // A bad amount doesn't make the link unreadable: the address is filled in and the amount's own problem is said.
   const bad = amount && toUnits(amount) === null ? amountProblem(amount) || 'That amount can’t be read. Write it as a number, like 1.5.' : '';
   const note = cleanNote(q.get('note')), network = (q.get('network') ?? '').toLowerCase();

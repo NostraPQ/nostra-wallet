@@ -29,6 +29,15 @@ export const sureHeight = (network, now = Date.now() / 1000) => {
   return from.height + Math.floor(Math.max(0, now - from.time) / network.blockSeconds) - Math.ceil(86_400 / network.blockSeconds);
 };
 
+// A node that stopped more than a day behind the planned chain. A payment gets its last block from the node's height, so one signed
+// there can be out of date already and never arrive. Answers the height the chain should have passed, or 0. Only for the mainnet:
+// the testnet's own blocks can be hours apart, so there it would say nothing about the node. The chain itself can be slow too, so
+// the Send dialog asks, it doesn't refuse.
+export function farBehind(network, height, now = Date.now() / 1000) {
+  const h = Number(height), sure = network?.anchor && network.kind === 'main' ? sureHeight(network, now) : 0;
+  return Number.isSafeInteger(h) && h > 0 && h < sure ? sure : 0;
+}
+
 export function heightProblem(network, height, now = Date.now() / 1000) {
   const h = Number(height);
   if (!Number.isSafeInteger(h) || h <= 0) return 'The node hasn’t said its newest block yet. Nothing was signed. Try again in a moment.';
@@ -46,6 +55,8 @@ export function ownNode(address) {
 const final = text => Object.assign(new Error(text), { final: true });
 export const CANT_ASK = 'This wallet couldn’t check this account’s payment number with the node just now. Nothing was signed. Try again in a minute.';
 export const counterProblem = next => `The node says this account’s next payment number is ${next}, but its proof, payment ${BigInt(next) - 1n} of this account, doesn’t check out. A wrong number can let a payment go in twice, so nothing was signed.`;
+export const CHANGE_WAITS = 'A key change from this account is waiting for a block. Nothing was signed. Send after the next block, in about a minute.';
+export const generationProblem = (says, shows) => `The node says this account has changed its keys ${says === 1 ? 'once' : `${says} times`}, but its newest payment shows ${shows === null ? 'something else' : shows === 1 ? 'one key change' : shows ? `${shows} key changes` : 'none'}. Nothing was signed. Try again in a few minutes. If it stays, write to help@nostra.sh.`;
 export const NO_PROOF = 'This wallet checks each payment’s number against this account’s last payment, and the node didn’t show that one: it lists only the newest 50 payments in and out. Nothing was signed. If many payments came in since your last one, write to help@nostra.sh.';
 
 // A payment proves a counter if it is the very payment asked for, this account's, with that counter, and both signatures
@@ -69,19 +80,32 @@ export function proofOf(account, address, anchor = null) {
 }
 
 // Proves the account's next counter, or throws. `node.signed(id)` gives { payment, keys }; `verify(hex, keys)` checks both
-// signatures on this device; `ownKeys(view)` asks the key worker whether keys the node gave are this wallet's own.
+// signatures on this device; `ownKeys(view)` asks the key worker whether keys the node gave are this wallet's own, of any
+// generation up to the account's, or up to the one given (`ownKeys(view, upTo)`).
+// The key generation to sign with comes from the node as well (the terminal wallet's rule since 1.2.4): it must be the one the proof
+// shows, the generation whose keys signed it, one more if the proof is a key change. Else a node could get a payment signed with
+// later keys, which would wait for a key change.
 export async function proveCounter({ account, address, node, verify, ownKeys, anchor = null }) {
   const { problem, next, before, anchor: own } = proofOf(account, address, anchor);
   if (problem) throw final(problem);
-  if (next === 0n) return;
+  const says = Number(account.generation ?? 0);
+  if (next === 0n) { if (says !== 0) throw final(generationProblem(says, 0)); return; } // never sent anything, so its keys never changed
   if (before) {
+    if (before.kind === 'keyChange' && !before.height) throw new Error(CHANGE_WAITS); // the count goes up with the block
     let s;
     try { s = await node.signed(before.id); } catch { throw new Error(CANT_ASK); } // a 404 too: the payment may just have left the queue
     const view = await Promise.resolve().then(() => verify(s?.payment, s?.keys)).catch(() => null);
     const mine = view?.keysFrom === 'node' && view.lattice?.valid && view.hash?.valid ? await Promise.resolve().then(() => ownKeys(view)).catch(() => false) : false;
-    if (proves(view, { address, counter: next - 1n, id: before.id, ownKeys: mine })) return;
+    if (proves(view, { address, counter: next - 1n, id: before.id, ownKeys: mine })) {
+      const change = view.kind === 'keyChange' ? 1 : 0, signedWith = says - change; // the generation that must have signed the proof
+      if (view.keysFrom !== 'node') { if (signedWith !== 0) throw final(generationProblem(says, change)); return; } // the address's own first keys
+      const upTo = async g => g >= 0 && Boolean(await Promise.resolve().then(() => ownKeys(view, g)).catch(() => false));
+      if (!await upTo(signedWith) || await upTo(signedWith - 1)) throw final(generationProblem(says, null)); // exactly that one, no earlier
+      return;
+    }
     throw final(counterProblem(next));
   }
+  if (own && own.generation !== undefined && own.generation !== says) throw final(generationProblem(says, own.generation));
   if (own) return; // this wallet's own payment with that counter, which the node showed in a block when it was last asked
   throw final(NO_PROOF);
 }
@@ -95,8 +119,8 @@ export const MAX_KEPT = 30, MAX_NOTED = 300;
 // day of blocks, and three days leave room for a slow chain (the terminal wallet's rule since 1.2.4).
 export const KEPT_FOR = 3 * 86_400;
 const HEX64 = /^[0-9a-f]{64}$/, ADDRESS = /^0x[0-9a-f]{64}$/, UNITS = /^\d{1,20}$/;
-export const sentEntry = ({ network, from, id, nonce, expires, to, amount, fee, hex }) =>
-  ({ network, from, id, nonce: String(nonce), expires: Number(expires) || 0, to, amount: String(amount), fee: String(fee), hex, at: Math.floor(Date.now() / 1000) });
+export const sentEntry = ({ network, from, id, nonce, expires, to, amount, fee, hex, generation }) =>
+  ({ ...(Number.isSafeInteger(generation) && { generation }), network, from, id, nonce: String(nonce), expires: Number(expires) || 0, to, amount: String(amount), fee: String(fee), hex, at: Math.floor(Date.now() / 1000) });
 export const cleanSent = list => (Array.isArray(list) ? list.filter(p => p && HEX64.test(p.id ?? '') && (p.hex === undefined || (typeof p.hex === 'string' && /^[0-9a-f]+$/.test(p.hex)))
   && typeof p.network === 'string' && ADDRESS.test(p.from ?? '') && ADDRESS.test(p.to ?? '') && UNITS.test(String(p.nonce)) && UNITS.test(String(p.amount))
   && UNITS.test(String(p.fee)) && Number.isSafeInteger(p.at ?? 0)) : []);

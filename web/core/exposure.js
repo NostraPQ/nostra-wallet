@@ -30,6 +30,7 @@ export function base58Good(a) {
   for (const ch of a) n = n * 58n + BigInt(B58.indexOf(ch));
   if (n >> 200n) return false; // 25 bytes: the kind, 20 of hash, 4 of checksum
   const b = Uint8Array.from({ length: 25 }, (_, i) => Number((n >> BigInt(8 * (24 - i))) & 0xffn)), sum = sha256(sha256(b.subarray(0, 21)));
+  if (/^1*/.exec(a)[0].length !== b.findIndex(x => x)) return false; // one leading 1 for each leading zero byte: 25 bytes, no more and no fewer
   return b[0] === (a[0] === '1' ? 0 : 5) && [0, 1, 2, 3].every(i => sum[i] === b[21 + i]);
 }
 export function ethereumGood(a) { // EIP-55; all in one case carries no checksum
