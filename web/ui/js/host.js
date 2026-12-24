@@ -186,7 +186,8 @@ export const host = DESKTOP ? {
   },
   // The wallet this page really opened. The page names it by this, never by the one that was asked for.
   opened: () => OPEN,
-  saveVault: (vault, replace = false, proof = null) => inTurn(async () => {
+  // `was`: the file this one was made from. If the one kept here is another by now (a password changed in another tab), nothing is written.
+  saveVault: (vault, replace = false, proof = null, was = null) => inTurn(async () => {
     const id = await mine(), w = structuredClone(await shelfNow()), e = w.list.find(x => x.id === id);
     if (!e && OPEN && !replace) throw new Error('This wallet was removed in another tab. Nothing was changed.');
     if (!e) { await openNew(vault); return { saved: true }; }
@@ -194,6 +195,7 @@ export const host = DESKTOP ? {
     // A file for a different address is never written over, even when asked to replace: only the same wallet may be (a
     // new password, or its own words restored). Others go in as another wallet.
     if (old && old.address !== vault.address) throw new Error(`This ${PLACE} already has a different wallet here. Add it as another wallet instead.`);
+    if (was && old && !same(old, was)) throw new Error('This wallet’s password was changed in another tab just now. Nothing was changed here. Try again with the newest password.');
     // Written, then read back: if this browser didn't keep it exactly, the file from before goes back in its place.
     const next = DESKTOP && proof ? { ...vault, proof } : vault;
     const key = `vault:${e.id}`, there = () => idbGet(key).catch(() => null);

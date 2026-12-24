@@ -229,7 +229,7 @@ function pick() {
   const arg = rest.join('/') || undefined;
   if (ALIAS[raw]) { location.replace(`#/${ALIAS[raw]}`); return null; }
   // A payment request link (#/pay/nostra:0x…?amount=…): kept, then Send fills itself in.
-  if (raw === 'pay') { const link = (/^(web\+)?nostra:|^0x/i.test(arg ?? '') && readLink(arg)) || readLink(decoded(arg)); if (link) state.payLink = link; else setTimeout(() => toast('That payment link can’t be read, so nothing was filled in.', 'bad'), 600); location.replace('#/send'); return null; }
+  if (raw === 'pay') { const link = (/^(web\+)?nostra:|^0x/i.test(arg ?? '') && readLink(arg)) || readLink(decoded(arg)); if (link) state.payLink = link; else { state.payLink = state.payWait = null; setTimeout(() => { $('#f [name=to]')?.form.reset(); toast('That payment link can’t be read, so nothing was filled in.', 'bad'); }, 600); } location.replace('#/send'); return null; }
   const name = raw.split('?')[0];
   // Inside the app start screens are plain pages: no stage, logo or picture.
   stagePlain(inside());

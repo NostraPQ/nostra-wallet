@@ -10,7 +10,12 @@ export function since(t) {
 }
 export const when = t => `<time data-t="${Number(t)}">${since(t)}</time>`;
 export const full = t => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-export const secs = s => (s == null || !Number.isFinite(s) ? '—' : s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : s < 86400 * 2 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 86400)} days`);
+// Rounded first, then split: never "60 s", "1 min 60 s" or "1 h 60 min".
+export const secs = v => {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const s = Math.round(v), m = Math.round(v / 60);
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(v / 86400)} days`;
+};
 export const speed = h => (h >= 1e6 ? `${nf(h / 1e6, 2)} M` : h >= 1e4 ? `${nf(h / 1e3, 1)} k` : nf(h, h < 10 ? 1 : 0));
 export const kb = b => (b >= 1000 ? `${nf(b / 1000, 1)} KB` : `${nf(b)} bytes`);
 
