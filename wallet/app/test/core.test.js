@@ -123,7 +123,7 @@ test('portfolio numbers: payments by day, totals, fees and what can be spent', (
   assert.equal(days.length, 3);
   assert.deepEqual([days[2].in, days[2].out, days[2].fees], [1, 1, 10n]);
   const t = totals(account);
-  assert.deepEqual([t.received, t.sent, t.fees, t.minedBlocks, t.minedListed], [500n, 300n, 20n, 2, 2000000005n]);
+  assert.deepEqual([t.received, t.sent, t.fees, t.minedBlocks, t.minedListed], [500n, 200n, 10n, 2, 2000000005n], 'the payment still waiting for a block is not counted yet');
   assert.equal(spendable(account), 1000n - 110n);
   assert.deepEqual(feeSeries(account).map(p => p.v), [0, 10 / 1e8]);
 });
