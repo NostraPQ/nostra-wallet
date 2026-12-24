@@ -125,12 +125,12 @@ export function security(tab = 'keys') {
         $('#chk .say').textContent = 'All three match.'; $('#chk .say').className = 'say good';
       });
       onSubmit($('#showf'), 'Checking…', async () => {
-        const { words } = await ask('phrase', { vault: state.vault, password: $('#showf').p.value });
+        const { words } = await ask('phrase', { vault: await freshVault(), password: $('#showf').p.value });
         $('#showf').hidden = true; const box = $('#words'); box.hidden = false;
         box.innerHTML = `<ol class="words mt notranslate" translate="no">${words.map(w => `<li>${esc(w)}</li>`).join('')}</ol><div class="row gap"><button class="btn" id="hidew" type="button">Hide them</button><span class="hint" style="margin:0">They hide by themselves after 2 minutes.</span></div>`;
-        let hide = 0;
-        $('#hidew').onclick = () => { clearTimeout(hide); box.innerHTML = ''; box.hidden = true; $('#showf').hidden = false; $('#showf').reset(); };
-        hide = setTimeout(() => $('#hidew')?.click(), 120_000);
+        let hide = 0; const button = $('#hidew'); // the timer is for these words only: it never presses the button of words shown again later
+        button.onclick = () => { clearTimeout(hide); box.innerHTML = ''; box.hidden = true; $('#showf').hidden = false; $('#showf').reset(); };
+        hide = setTimeout(() => { if (button.isConnected) button.click(); }, 120_000);
       });
     },
   };
@@ -154,9 +154,10 @@ export function security(tab = 'keys') {
         if (f.p1.value !== f.p2.value) throw new Error('The two new passwords are different.');
         const p = passwordProblem(f.p1.value); if (p) throw new Error(p);
         if (f.p1.value === f.old.value) throw new Error('That is the password you have now. Choose a different one.');
-        await freshVault(); // another tab may have changed it already
-        const { vault } = await ask('changePassword', { vault: state.vault, password: f.old.value, newPassword: f.p1.value });
-        await host.saveVault(vault, false, await ask('fileProof', { data: vault.data })); state.vault = vault; f.reset();
+        const was = await freshVault(); // another tab may have changed it already
+        const { vault } = await ask('changePassword', { vault: was, password: f.old.value, newPassword: f.p1.value });
+        await host.saveVault(vault, false, await ask('fileProof', { data: vault.data }), was); // refused if another tab changed it meanwhile
+        state.vault = vault; f.reset();
         toast('Password changed. The wallet file is locked with the new one.', 'good');
       });
       $('#auto').onchange = async e => {

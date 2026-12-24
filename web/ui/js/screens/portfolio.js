@@ -26,10 +26,11 @@ export function chartsTab() {
       <p class="hint hx-foot">Charts use the newest 50 payments and 50 mined blocks, which is what the node lists for one address.</p></div>`,
     async live() {
       const a = await loadAccount(); if (!$('#totals')) return;
-      const t = totals(a), mined = a.mined?.count ?? 0;
+      const t = totals(a), all = a.payments ?? [], newest = Number(a.count) > all.length ? ` of the newest ${all.length}` : ''; // the node lists 50: say so when there are more
+      const mined = a.mined?.count ?? 0;
       $('#totals').innerHTML = stat('Balance', amount(a.balance, 4), onTest() ? `on the ${here().label.toLowerCase()}` : 'on the mainnet', 'chart')
-        + stat('Received', amount(t.received, 4), plural(t.inCount, 'payment'), 'in')
-        + stat('Sent', amount(t.sent, 4), `${plural(t.outCount, 'payment')}, ${coins(t.fees, 4)} in fees`, 'out')
+        + stat('Received', amount(t.received, 4), `${plural(t.inCount, 'payment')}${newest}`, 'in')
+        + stat('Sent', amount(t.sent, 4), `${plural(t.outCount, 'payment')}${newest}, ${coins(t.fees, 4)} in fees`, 'out')
         + stat('Mined', nf(mined), mined === 1 ? 'block found by this address' : 'blocks found by this address', 'pick');
       line($('#cbal'), balanceSeries(a), { unit: 'N', h: 240, label: 'Balance over time', empty: 'Your balance shows here once coins arrive.' });
       const last = balanceSeries(a).at(-1); $('#cbal-now').innerHTML = last ? amount(a.balance, 2) : '';
@@ -37,17 +38,17 @@ export function chartsTab() {
       const fees = feeSeries(a);
       if (fees.length > 2) line($('#cfee'), fees, { h: 200, unit: 'N paid in fees', label: 'Fees paid', tick: v => nf(v, 4) });
       else $('#cfee').innerHTML = `<p class="quiet ch-empty" style="min-height:200px"><span>${fees.length ? 'Only one fee so far. The line starts with the second.' : 'You haven’t paid any fees yet.'}</span></p>`;
-      $('#cfee-now').innerHTML = t.fees ? `${amount(t.fees)} in all` : '';
+      $('#cfee-now').innerHTML = t.fees ? `${amount(t.fees)} ${newest ? `in the newest ${all.length}` : 'in all'}` : '';
     },
   };
 }
 
 const SPANS = { day: 'the last 24 hours', week: 'the last 7 days', all: 'since the network started' };
 export function networkTab() {
-  let span = 'day';
+  let span = 'day', asked = 0;
   const draw = async () => {
-    const [c, s] = await Promise.all([node.charts(span), node.stats()]);
-    if (!$('#nstats')) return;
+    const my = ++asked, [c, s] = await Promise.all([node.charts(span), node.stats()]);
+    if (my !== asked || !$('#nstats')) return; // a newer question is on its way: this answer isn't for the range shown now
     const pts = c.points.filter(p => p.blocks || p.difficulty), times = c.points.filter(p => p.blocks);
     $('#nstats').innerHTML = stat('Height', nf(state.status?.height ?? s.height), 'blocks so far', 'block')
       + stat('Difficulty', nf(Number(state.status?.difficulty ?? 0)), 'tries for a block', 'bolt')

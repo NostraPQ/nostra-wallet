@@ -12,7 +12,7 @@ import { identicon } from '../scene.js';
 export { identicon };
 import { syncFiles, accountName, amount, cachedAccount, dirIcon, emptyState, explorerAt, faucetHere, go, finalHere, here, isWatch, loadAccount, loading, me, net, netChip, node, onTest, page, saveBook, saveLabels, seasonHere, state, tabs, testTag, NM, tryAgain } from '../state.js';
 import { DESKTOP, host } from '../host.js';
-import { checkEarlier, cleanSent, heightProblem, keepSigned, ownNode, paidBefore, proveCounter, sentEntry, settle, sureHeight } from '../../../core/trust.js';
+import { checkEarlier, cleanSent, farBehind, heightProblem, keepSigned, ownNode, paidBefore, proveCounter, sentEntry, settle, sureHeight } from '../../../core/trust.js';
 import { chartsTab, networkTab } from './portfolio.js';
 
 const SIG_BYTES = 3309 + 7856;
@@ -45,7 +45,7 @@ const settleSent = fate => sentLock(async () => host.saveData('sent', settle(awa
 // The key worker's side of the checks: both signatures checked here, and whether keys the node gave are this wallet's own.
 const checker = acct => ({
   verify: (hex, keys) => ask('verify', { hex, network: net(), keys }),
-  ownKeys: view => ask('ownKeys', { lattice: view.lattice.key, hash: view.hash.key, upTo: Number(acct.generation ?? 0) }),
+  ownKeys: (view, upTo = Number(acct.generation ?? 0)) => ask('ownKeys', { lattice: view.lattice.key, hash: view.hash.key, upTo }),
 });
 // A node on another computer must prove the account's next payment number (core/trust.js proveCounter). A node on this
 // computer is the person's own.
@@ -64,8 +64,8 @@ export function seal(i, sig = null, mode = 'idle') { // mode: idle (not signed y
   const st = sig ? (sig.valid ? 'done' : 'fail') : mode;
   const rim = sig ? sig.signature.slice(0, 120).replace(/(.{4})/g, '$1 ').trim() : `${name} ${math} `.repeat(3).trim();
   const size = sig ? kb(sig.signature.length / 2) : kb(i ? 7856 : 3309);
-  const said = st === 'done' ? `<span class="tag ok">Valid</span>` : st === 'fail' ? '<span class="tag need">Doesn’t check out</span>' : st === 'busy' ? '<span class="sub">Signing…</span>' : '';
-  return `<figure class="seal ${st}" role="img" aria-label="${esc(`${name} signature, ${st === 'done' ? 'valid' : st === 'fail' ? 'does not check out' : st === 'busy' ? 'signing' : 'not signed yet'}, ${size}`)}">
+  const said = st === 'done' ? `<span class="tag ok">Valid</span>` : st === 'fail' ? `<span class="tag need">${sig ? 'Doesn’t check out' : 'Not signed'}</span>` : st === 'busy' ? '<span class="sub">Signing…</span>' : '';
+  return `<figure class="seal ${st}" role="img" aria-label="${esc(`${name} signature, ${st === 'done' ? 'valid' : st === 'fail' && sig ? 'does not check out' : st === 'busy' ? 'signing' : 'not signed yet'}, ${size}`)}">
     <svg viewBox="0 0 120 120" aria-hidden="true"><defs><path id="${id}" d="M60 13a47 47 0 1 1 0 94a47 47 0 1 1 0-94"/></defs>
       <circle class="o" cx="60" cy="60" r="57"/><circle class="o2" cx="60" cy="60" r="54.5"/><circle class="t" cx="60" cy="60" r="41.5"/><circle class="i" cx="60" cy="60" r="38"/>
       <g class="rim"><text><textPath href="#${id}" textLength="292" lengthAdjust="spacingAndGlyphs">${esc(rim)}</textPath></text></g>
@@ -163,7 +163,9 @@ async function checkIncoming(list) {
       try {
         const s = await at.signed(p.id), v = await ask('verify', { hex: s.payment, network: net(), keys: s.keys });
         if (at !== node) return;
-        views.set(p.id, { view: v, own: await ownView(v, p) }); checked.set(p.id, 'checked'); failed = 0;
+        views.set(p.id, { view: v, own: await ownView(v, p) }); failed = 0;
+        // Locked, nothing can say yet whether the keys are this wallet's own: asked again once it is unlocked.
+        if (v.keysFrom === 'node' && p.from === me() && !isWatch() && !isUnlocked()) checked.delete(p.id); else checked.set(p.id, 'checked');
       } catch {
         if (at !== node) return;
         // the node or the worker had a problem with this one: mark it and go on with the rest; tried again later
@@ -192,7 +194,7 @@ function creditRow(c) {
   const conf = confOf({ height: c.paidAtBlock }), F = finalHere();
   return `<tr data-ext="${esc(creditGo(c))}" tabindex="0"><td class="c-who"><span class="hx-who">${dirIcon(false)}<span class="hx-t"><b title="Received from the bridge">From the bridge</b><span>${lockLink(c)} · block ${nf(c.paidAtBlock)} · ${bridgeLink}</span></span></span></td>
     <td class="c-st">${conf < F ? `<span class="hx-st wait" title="In block ${nf(c.paidAtBlock)}. Final at ${F} confirmations.">${conf} of ${F} confirmations</span>` : `<span class="hx-st ok">In block ${nf(c.paidAtBlock)}</span>`}${c.lockMatches ? '' : ` ${NO_LOCK}`}</td>
-    <td class="c-sig"><span class="sub" title="The bridge reserve pays by the chain’s own rule, so there is no payment to sign">—</span></td>
+    <td class="c-sig"><span class="sub" title="The bridge issues these coins by the chain’s own rule, so there is no payment to sign">—</span></td>
     <td class="c-time">${when(c.paidAtTime)}</td><td class="c-fee r">—</td><td class="c-amt r amt-in"><b>+${coins(c.nUnits, 4)}${NM}</b></td></tr>`;
 }
 function payRow(p, br = null) {
@@ -238,6 +240,8 @@ function recipientNote(to, { full = false } = {}) {
 }
 
 const wrongNet = link => Boolean(link.network && link.network !== here().id);
+// A link that names one network, and one this wallet doesn't know. (None, or two: the link was cut or put together wrong.)
+const strange = to => { const on = [...to.matchAll(/[?&]network=([^&]*)/gi)].map(x => x[1]); return on.length === 1 && Boolean(on[0]) && !/^(mainnet|testnet)$/i.test(on[0]); };
 const networkOf = link => (link.network === 'testnet' ? 'testnet' : 'mainnet');
 
 // SEND: the form, then one confirm screen (full address, fee, total, warnings), then both signatures, then send.
@@ -275,7 +279,7 @@ export function send(tab = 'pay') {
   const look = () => { const f = $('#f'), link = readLink(f.to.value.trim()), to = lower(link ? link.address : f.to.value.trim()); $('#who2').innerHTML = isAddress(to) && to !== me() ? recipientNote(to) : ''; };
 
   const dialog = (to, v, fe) => {
-    let signed = null;
+    let signed = null, signedWith; // the signed payment, and the key generation it was signed with
     // The payment belongs to the network shown here. Its name goes to the key worker with the payment, and the same node is
     // asked from the first question to the last; if the wallet is on another network by then, nothing is signed.
     const shown = here(), at = node;
@@ -284,7 +288,7 @@ export function send(tab = 'pay') {
     // signed (core/trust.js). A last block from a height the clock can't explain isn't shown.
     let shownNext = state.account?.nextNonce ?? null, anchor = null;
     const lastBlock = () => { const h = Number(state.status?.height ?? 0); return heightProblem(shown, h) ? 0 : h + Math.ceil(86_400 / (shown.blockSeconds || 60)); };
-    const counterRow = () => `<div id="ctr"><dt>Payment number</dt><dd>${shownNext == null ? '<span class="sub">…</span>' : `<span class="num">${esc(String(shownNext))}</span> <span class="sub">this account’s next one</span>`}${lastBlock() ? `<br><span class="sub">Valid until about block ${nf(lastBlock())}, a day from now</span>` : ''}</dd></div>`;
+    const counterRow = () => `<div id="ctr"><dt>Payment number</dt><dd>${shownNext == null ? '<span class="sub">…</span>' : `<span class="num">${esc(String(shownNext))}</span> <span class="sub">this account’s next one</span>`}${lastBlock() && !farBehind(shown, state.status?.height) ? `<br><span class="sub">Valid until about block ${nf(lastBlock())}, a day from now</span>` : ''}</dd></div>`;
     const where = `<div class="paynet${onTest() ? '' : ' real'}"><b>${esc(shown.label)}</b><span>${onTest() ? 'Test coins, with no value.' : 'Real coins. A payment can’t be undone.'}</span></div>`;
     const c = checkTo(to), lookalike = c.kind === 'lookalike';
     const details = `${where}<p class="flabel mt">To${c.kind === 'saved' ? ` · ${esc(c.contact.name)}` : ''}</p>${fullAddress(to)}
@@ -342,6 +346,9 @@ export function send(tab = 'pay') {
         box.insertAdjacentHTML('beforeend', `<div class="note warn mt" role="alert"><div><b>You already sent this address the same amount</b>${before.same.slice(-3).map(p => `<p>${one(p)}, signed ${when(p.at)}. ${p.word === 'used' ? 'The node says another payment of yours took its number, so this one can’t go in any more. This wallet can’t check that: if it isn’t so, both may be paid. Look in History first.</p>' : `The node says it’s ${word(p)}, but this wallet can’t check that. If they say nothing came, don’t pay twice: ${p.hex ? 'send that same payment again. It can only go in once.' : 'write to help@nostra.sh first.'}</p>${again(p)}`}`).join('')}<p class="say" role="status"></p></div></div>
           <label class="check mt"><input type="checkbox" data-anyway> Pay a second time. I know both may be paid.</label>`);
       }
+      const sure = farBehind(shown, state.status?.height);
+      if (sure) box.insertAdjacentHTML('beforeend', `<div class="note warn mt" role="alert"><div><b>The node seems to be behind</b>It says the newest block is ${nf(state.status.height)}, but by now the chain should be past about block ${nf(sure)}. A payment signed now may be out of date already and never arrive. Wait until the node has caught up, or check this device’s clock.</div></div>
+          <label class="check mt"><input type="checkbox" data-anyway> Send anyway. I know it may never arrive.</label>`);
       // Every question above needs its own answer before anything can be signed.
       const ticks = [...box.querySelectorAll('[data-anyway]')], answered = () => { earlierOk = ticks.every(t => t.checked); gate(); };
       for (const t of ticks) t.onchange = answered;
@@ -399,10 +406,10 @@ export function send(tab = 'pay') {
         const acct = await at.account(me()), fields = signingFields(acct, me());
         if (fe < feeFor(paymentSize(acct), perKB())) throw Object.assign(new Error('The fee for this payment changed. Nothing was signed. Close this and review it again.'), { final: true });
         if (String(acct.nextNonce) !== String(shownNext)) throw Object.assign(new Error('This account’s payment number changed. Nothing was signed. Close this and review the payment again.'), { final: true });
-        await proveIt(at, acct, anchor);
+        await proveIt(at, acct, anchor); signedWith = Number(acct?.generation ?? 0);
         signed = await ask('sign', { payment: { to, amount: String(v), fee: String(fe), nonce: acct.nextNonce, ...fields }, network: on, height: Number(state.status?.height ?? 0), generation: Number(acct?.generation ?? 0), signer: me(), confirmed: shown.name });
       } catch (e) {
-        hold(false); d.set(`${short}<div class="mt">${steps(null, true)}</div>`, `<p class="say bad">${esc(e.message)}</p><button class="btn" type="button" data-no>Close</button>${e.final ? '' : '<button class="btn main" type="button" data-again>Try again</button>'}`);
+        hold(false); d.title('Nothing was signed'); d.set(`${short}<div class="mt">${steps(null, true)}</div>`, `<p class="say bad">${esc(e.message)}</p><button class="btn" type="button" data-no>Close</button>${e.final ? '' : '<button class="btn main" type="button" data-again>Try again</button>'}`);
         d.foot.querySelector('[data-no]').onclick = () => d.close();
         const again = d.foot.querySelector('[data-again]'); if (again) again.onclick = sign; // nothing was signed, so asking again is safe
         return;
@@ -416,7 +423,7 @@ export function send(tab = 'pay') {
         const b = d.foot.querySelector('[data-send]'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Sending…'; hold(true);
         try {
           // Kept before it leaves, so it is known even if no answer comes (core/trust.js). If it can't be kept, it isn't sent.
-          await keepSent(sentEntry({ network: shown.name, from: me(), id: s.id, nonce: s.nonce, expires: s.expires, to, amount: String(v), fee: String(fe), hex: signed.hex }))
+          await keepSent(sentEntry({ network: shown.name, from: me(), id: s.id, nonce: s.nonce, expires: s.expires, to, amount: String(v), fee: String(fe), hex: signed.hex, generation: signedWith }))
             .catch(() => { throw new Error('This wallet couldn’t keep a copy of the signed payment, so nothing was sent. Try again.'); });
           // Sent only when the node names this very payment: the id it gives back is the one worked out here.
           const id = s.id;
@@ -531,7 +538,7 @@ export function send(tab = 'pay') {
         f.to.removeAttribute('aria-invalid'); f.amt.removeAttribute('aria-invalid');
         if (!to) return at(f.to, 'Enter an address, a nostra: link or a saved name.');
         const bad = addressProblem(to);
-        if (bad && /^(web\+)?nostra:/i.test(to)) return at(f.to, /[?&]network=/i.test(to) ? 'This request is for a network this wallet doesn’t know.' : 'This payment link can’t be read. It may have been cut short.');
+        if (bad && /^(web\+)?nostra:/i.test(to)) return at(f.to, strange(to) ? 'This request is for a network this wallet doesn’t know.' : 'This payment link can’t be read. It may have been cut short. Ask for a new one.');
         if (bad && /^https?:/i.test(to)) return at(f.to, 'This is a web link, not an address. Copy the Nostra address itself: 0x and 64 more characters.');
         if (bad && !/^0x/i.test(to) && !/^[0-9a-f]{40,}$/i.test(to)) return at(f.to, 'No saved contact has this name. Enter an address, a nostra: link or a saved name.');
         if (bad) return at(f.to, bad);
@@ -874,7 +881,7 @@ export function payment(id) {
   const backName = h => (h.startsWith('#/overview') ? 'Overview' : h.startsWith('#/send') ? 'Send' : 'History');
   let p = null, b = null, gone = false; // `gone`: this page was left, and another payment may be on screen by now
   const minedOf = () => (state.account?.mined?.blocks ?? []).find(x => x.id === id) ?? null;
-  const confs = () => (b ? Math.max(0, Number(state.status?.height ?? b.height) - b.height + 1) : Number(p?.confirmations ?? 0));
+  const confs = () => (b ? Math.max(0, Number(state.status?.height ?? b.height) - b.height + 1) : p?.height ? Math.max(Number(p.confirmations) || 0, confOf(p)) : 0); // the node's last word, and the blocks since
   const ripe = () => { const tip = Number(state.status?.height ?? 0), left = tip ? MATURE - (tip - b.height) : 0; return left > 0 ? `The reward can be spent in ${left} block${left === 1 ? '' : 's'}.` : 'The reward can be spent.'; };
   const paint = () => {
     if ($('#txset')) $('#txset').innerHTML = settled(confs(), b ? ripe() : '');
@@ -989,7 +996,8 @@ export function payment(id) {
     // Each new block: the stones fill in, and a waiting payment gets its block.
     async live() {
       if (b) return paint();
-      if (!p || Number(p.confirmations) > finalHere()) return;
+      if (!p) return;
+      if (p.height && Number(p.confirmations) > finalHere()) return paint(); // final: only the count of blocks on it goes on
       try { const now = await node.payment(id); if (gone) return; p = now; } catch (e) {
         if (gone) return;
         if (e?.status === 404 && !p.height && $('#txset')) $('#txset').innerHTML = '<p class="tx-say"><b>The node no longer has this payment</b><span>It may have been replaced, or it may still go in. Look in History before you send again.</span></p>';

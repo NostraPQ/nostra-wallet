@@ -242,7 +242,7 @@ export function overview() {
         <aside class="stele" aria-label="At a glance">
           <figure class="stele-head"><img src="ui/art/sera.webp" loading="lazy" decoding="async" width="900" height="690" alt="Stone relief of two padlocks on one plinth: every payment carries two locks"><figcaption><b>Every payment is signed twice.</b> ML-DSA-65 and SLH-DSA-SHA2-128s: two kinds of post-quantum maths, so breaking one isn’t enough.</figcaption></figure>
           <ul class="k-tiles st-tiles">
-            <li class="k-tile"><span class="k-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v11H4zM4 7l2-3h12l2 3M15 12.5h2"/></svg></span><b id="free" class="notranslate" translate="no">—</b><span>${isWatch() ? 'at this address' : 'ready to spend'}</span><div class="meter" aria-hidden="true"><i id="meter"></i></div><small id="wait"></small></li>
+            <li class="k-tile"><span class="k-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v11H4zM4 7l2-3h12l2 3M15 12.5h2"/></svg></span><b id="free" class="notranslate" translate="no">—</b><span>${isWatch() ? 'spendable now' : 'ready to spend'}</span><div class="meter" aria-hidden="true"><i id="meter"></i></div><small id="wait"></small></li>
             <li class="k-tile"><span class="k-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg></span><b id="height">—</b><span>latest block</span><small id="netline"></small></li>
           </ul>
         </aside>
@@ -271,7 +271,9 @@ export function overview() {
       // The faucet gives once a day per address. The wallet remembers when this address last claimed and counts down,
       // so nobody clicks into an error. (The server keeps the real rule; this only mirrors it.)
       const key = `nostra-faucet:${me()}`, DAY = 864e5, sub = tap.querySelector('span');
-      const left = () => Number(localStorage.getItem(key) || 0) + DAY - Date.now();
+      let last = 0; // for a browser that keeps nothing: this visit still remembers
+      const claimed = () => { last = Date.now(); try { localStorage.setItem(key, String(last)); } catch { /* storage full or off: the coins were sent all the same */ } };
+      const left = () => { let at = 0; try { at = Number(localStorage.getItem(key)) || 0; } catch { /* storage off */ } return Math.max(at, last) + DAY - Date.now(); };
       const show = () => {
         const ms = left();
         if (ms > 0) { const mins = Math.ceil(ms / 6e4), h = Math.floor(mins / 60), m = mins % 60; tap.disabled = true; tap.classList.add('waiting'); sub.textContent = `Next coins in ${h} h ${m} min`; }
@@ -284,14 +286,14 @@ export function overview() {
         tap.disabled = true; sub.textContent = 'Asking the faucet…';
         try {
           const { amount: got, id: gift } = await node.faucet(me());
-          rememberFaucet(gift); localStorage.setItem(key, String(Date.now())); say.innerHTML = '';
+          rememberFaucet(gift); claimed(); say.innerHTML = '';
           toast(/^\d{1,20}$/.test(got) ? `${coins(got)} N are on their way.` : 'Testnet N are on their way.', 'good');
         } catch (e) {
           const text = e?.message || 'The faucet didn’t answer properly.';
           // Only the faucet's own daily rule for this address starts the countdown ("This address already had…", or
           // "You already had…" from an older node). Every other answer (the faucet is empty or busy, the connection's
           // own limit, no network, a refused payment) sent nothing: it is said here, with a button to ask again.
-          if (e?.status === 429 && /already had/i.test(text)) { localStorage.setItem(key, String(Date.now())); say.innerHTML = ''; toast('This address already had testnet N today.', 'bad'); }
+          if (e?.status === 429 && /already had/i.test(text)) { claimed(); say.innerHTML = ''; toast('This address already had testnet N today.', 'bad'); }
           // No answer in time doesn't mean no coins: the faucet may still be signing the gift.
           else if (e?.slow) tryAgain(say, { title: 'The faucet is slow right now', text: 'It didn’t answer within a minute. The coins may still be on their way: look at Activity below before asking again.', again: ask });
           else tryAgain(say, { title: 'No coins were sent', text, again: ask });
